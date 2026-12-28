@@ -24,8 +24,9 @@ addEventListener('DOMContentLoaded',()=>{
   lues.then(()=>self.mobile.pret?.());
   /* Conseil d'installation, tant que la page est ouverte dans le navigateur */
   const inst=navigator.standalone||matchMedia('(display-mode: standalone)').matches, main=document.getElementById('vue');
-  if(!inst) main.before($(`<div class="w"><div class="inst"><b>Installer sur le téléphone</b> : bouton Partager de Safari, puis « Sur l'écran d'accueil ». Travaillez ensuite depuis l'icône : les études saisies ici, dans le navigateur, n'y sont pas recopiées.</div></div>`));
-  const pied=$(`<footer class="w pied"><p>Version ${VERSION}. Les études et les photos restent sur ce téléphone. Exportez les études importantes depuis l'onglet Rapport.</p><button class="x">Chercher une mise à jour</button> <span role="status"></span></footer>`); main.after(pied);
+  const vu=()=>{ try{ return localStorage.getItem('atex-conseil'); }catch(e){} }, tactile=matchMedia('(pointer:coarse)').matches;
+  if(!inst&&!vu()){ const c=$(`<div class="w"><div class="inst"><b>${tactile?'Installer sur le téléphone':"Installer sur l'ordinateur"}</b> : ${tactile?"bouton Partager de Safari, puis « Sur l'écran d'accueil »":"icône d'installation à droite de la barre d'adresse, dans Chrome ou Edge"}. ${tactile?"Travaillez ensuite depuis l'icône : les études saisies ici, dans le navigateur, n'y sont pas recopiées. ":''}<button class="x">Ne plus afficher</button></div></div>`); c.querySelector('button').onclick=()=>{ try{ localStorage.setItem('atex-conseil','1'); }catch(e){} c.remove(); }; main.before(c); }
+  const pied=$(`<footer class="w pied"><p>Version ${VERSION}. Les études et les photos restent sur cet appareil. Exportez les études importantes depuis l'onglet Rapport.</p><button class="x">Chercher une mise à jour</button> <span role="status"></span></footer>`); main.after(pied);
   if(!('serviceWorker' in navigator)) return;
   const dit=t=>pied.querySelector('span').textContent=t; let reg, touche=false, demande=false; const deja=!!navigator.serviceWorker.controller;
   for(const e of ['pointerdown','keydown']) addEventListener(e,()=>touche=true,{once:true,capture:true});
