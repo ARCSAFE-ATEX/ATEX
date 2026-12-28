@@ -1,5 +1,6 @@
 three.js (lib/three.module.min.js, OrbitControls.js, RoomEnvironment.js, RoundedBoxGeometry.js) : licence MIT, Copyright three.js authors, https://threejs.org
 docx (lib/docx.umd.js) : licence MIT, Copyright Dolan Miu, https://github.com/dolanmiu/docx
+PDF.js (lib/pdf.min.js, lib/pdf.worker.min.js) : licence Apache 2.0, Copyright Mozilla Foundation, https://github.com/mozilla/pdf.js
 tesseract.js, tesseract.js-core, données eng (ocr/) : licence Apache 2.0, https://github.com/naptha/tesseract.js, https://github.com/tesseract-ocr
 Barlow, Barlow Condensed (fonts/) : SIL Open Font License 1.1, voir fonts/LICENSE-*.txt
 Texte de la licence MIT : https://opensource.org/license/mit
