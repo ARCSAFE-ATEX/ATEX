@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="theme-color" content="#f9fbf8"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ARCSAFE ATEX"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><title>Étude ATEX</title>
 <link rel="stylesheet" href="fonts/fonts.css">
-<script>const VERSION="1.3.0"</script><script src="mobile.js"></script><script src="ocr.js"></script>
+<script src="./lib/catalogue.js"></script>
+<script>const VERSION="1.4.0"</script><script src="mobile.js"></script><script src="ocr.js"></script>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <style>:root{color-scheme:light dark;--y:#ffcb05;--bg:light-dark(#fff,#15140f);--ink:light-dark(#161510,#f4f0e2);--mut:light-dark(#5d594c,#b5af9b);--pan:light-dark(#f6f4ec,#211f17);--line:light-dark(#d8d3c2,#3d3a2d);--red:light-dark(#c4161c,#ff7a72);--ok:light-dark(#0b6b57,#6fd6bd);--field:light-dark(#fff,#15140f)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -99,6 +100,7 @@ html{scroll-padding-top:70px}#vue{zoom:var(--z,1)}.phf>div,.v3{zoom:calc(1/var(-
 @media(max-width:600px){.outb .w{gap:6px;padding-inline:10px}.outb button{padding-inline:10px;white-space:nowrap}.outb:has(#n-ret:not([hidden])) #z-v{display:none}}
 .rl{margin-bottom:14px;border-color:#2f7a2c;color:light-dark(#2f7a2c,#8fd48b)}
 .bas{margin-top:34px;padding:16px 18px;background:var(--pan);border-radius:12px}.bas small{display:block}
+.kat{list-style:none;margin:12px 0;padding:0}.kat li{border-top:1px solid var(--line);padding:14px 0}.kat p{margin:4px 0}.kat code{display:block;margin:6px 0;overflow-wrap:anywhere;white-space:normal}.kat button{margin-top:8px;min-height:44px}.katb{margin-bottom:14px}.katb button{width:100%;min-height:48px;margin-top:4px}.katd{border-top:1px solid var(--line)}.katd summary{padding:12px 0;font-weight:600;cursor:pointer}.kats{background:var(--pan);border-radius:10px;padding:12px 14px}.kats .g{margin-top:8px}
 header{padding-top:calc(14px + env(safe-area-inset-top))}body{padding-bottom:env(safe-area-inset-bottom)}.inst{background:var(--pan);border-radius:12px;padding:14px 18px;margin-top:18px}.pied{border-top:1px solid var(--line);padding-block:18px 34px;font-size:14.5px;color:var(--mut)}.pied button{margin-top:10px;color:var(--ink)}
 .fe{position:fixed;inset:auto 0 0;z-index:12;background:var(--bg);border-top:3px solid var(--y);box-shadow:0 -8px 30px #0006;padding:18px 20px calc(20px + env(safe-area-inset-bottom))}.fe span{overflow-wrap:anywhere}.maj{position:fixed;inset:auto 0 0;z-index:11;display:flex;gap:12px;align-items:center;justify-content:space-between;background:#161510;color:#fff;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}.maj button{background:#ffcb05;color:#161510;flex:none}
 @media(max-width:860px){.bar select#choix{max-width:100%!important;flex:1 1 200px}}</style></head><body>
@@ -224,8 +226,9 @@ function calcBatterie(loc,s){
   }
   const Qh2=n*N*IgA*0.42e-3*1.0915;              /* m³/h d'hydrogène à 25 °C */
   const W=Qh2/3600*rhoGaz(h2.M,25);
-  const Qreq=Math.max(Q,Qreg||0), Qa=debitAir(loc.v);
-  return {Igas,IgA,Q,Qreg,Qreq,Qh2,W,d,A:28*Qreq,ok:loc.ext||Qa>=Qreq,Qa,h2};
+  /* INRS ED 6120, § 4.2.1 : en traction, débit réel = 4 × débit minimal, condition du § 4.4 pour réduire la zone 1 */
+  const Qinrs=s.usage==='stat'?null:4*Q, Qreq=Math.max(Q,Qinrs||0,Qreg||0), Qa=debitAir(loc.v);
+  return {Igas,IgA,Q,Qinrs,Qreg,Qreq,Qh2,W,d,A:28*Qreq,ok:loc.ext||Qa>=Qreq,Qa,h2};
 }
 
 /* Résultat d'une source : {famille, zones:[{z,d,ou}], etapes:[], ...} */
@@ -258,8 +261,9 @@ function calcSource(loc,s){
     if(s.usage==='stat') E('Courant de dégagement Igas',`${s.mode==='f'?'floating':'charge rapide'}, mA par Ah`,`${nf(r.Igas,1)} mA/Ah`);
     else E('Courant de dégagement Igas',{fin:'courant de fin de charge connu',reg:'courant max du chargeur régulé',non:'0,4 × In (inconnu ou non régulé)'}[s.chargeur],`${nf(r.Igas,1)} A`);
     E('Débit normatif Q',s.usage==='stat'?'0,05 × n × Igas × Crt × 10⁻³':'0,055 × n × Igas',`${nf(r.Q,1)} m³/h`);
+    if(r.Qinrs!=null) E('Débit réel INRS','4 × Q (ED 6120, § 4.2.1), pour rester sous 25 % de la LIE',`${nf(r.Qinrs,1)} m³/h`);
     if(r.Qreg!=null) E('Débit arrêté ICPE 2925',s.techno==='vrla'?'0,0025 × n × I':'0,05 × n × I',`${nf(r.Qreg,1)} m³/h`);
-    E("Débit d'air exigé",'le plus grand des deux',`${nf(r.Qreq,1)} m³/h`);
+    E("Débit d'air exigé",'le plus grand des débits ci-dessus',`${nf(r.Qreq,1)} m³/h`);
     E('Ouvertures naturelles','A = 28 × Q, en entrée et en sortie',`${nf(r.A,0)} cm² chacune`);
     E('Distance de sécurité d',s.usage==='stat'?'28,8 × ∛Igas × ∛Crt':s.rap?'1 m en charge rapide (INRS ED 6120)':'0,5 m autour de la batterie',`${nf(r.d,2)} m`);
     const x=dilution(loc,r.W,r.h2,1); o.x=x;
@@ -268,7 +272,7 @@ function calcSource(loc,s){
     o.zones.push({z:1,d:dz,ou:'Autour des éléments, pendant la charge'}); o.dilu=!r.ok||(!loc.ext&&x.Xb>x.Xcr)?'f':'m';
     if(o.dilu==='f'){
       o.zones=[{z:1,d:null,ou:'Tout le local'}]; o.total=true;
-      if(!r.ok) o.alertes.push(`Débit d'air insuffisant : ${nf(r.Qa,0)} m³/h disponibles pour ${nf(r.Qreq,0)} m³/h exigés.`);
+      if(!r.ok) o.alertes.push(`Débit d'air insuffisant : ${nf(r.Qa,0)} m³/h disponibles pour ${nf(r.Qreq,0)} m³/h exigés${r.Qinrs&&r.Qa>=Math.max(r.Q,r.Qreg||0)?` (4 × ${nf(r.Q,0)}, INRS ED 6120, § 4.2.1)`:''}.`);
       else o.alertes.push("Le débit normatif est tenu, mais avec le facteur de mélange choisi l'hydrogène dépasse 25 % de la LIE. Améliorer le balayage en partie haute.");
     } else if(!loc.ext && loc.v.type==='a' && loc.ck?.batterie_asserv!=='o'){
       o.zones=[{z:1,d:null,ou:"Tout le local, tant que l'asservissement n'est pas confirmé"}]; o.total=true; o.attente=true;
@@ -422,7 +426,7 @@ function nettoyerPlaque(t){
   const u=L.filter(x=>ok.test(x)); return {marquage:u.join(' ').slice(0,300),lignes:L.slice(0,40)};
 }
 /* Valeurs électriques, fabricant et référence lus dans le texte brut d'une plaque. Rien n'est supposé : une valeur sans son unité n'est pas retenue */
-const FABS=['Leroy Somer','R. Stahl','Stahl','ABB','Siemens','WEG','CEAG','Eaton','Cooper','Crouse-Hinds','Appleton','ATX','Legrand','Bartec','Pepperl+Fuchs','Hawke','CMP','Peppers','Cortem','Feam','Scame','Schneider','Technor','Marechal','Nemetris','Cemp','Dräger','MSA','Oldham','Endress+Hauser','Emerson','Asco','Bürkert','Sew','Nord','Soler & Palau','Capri'];
+const FABS=['Leroy Somer','R. Stahl','Stahl','ABB','Siemens','WEG','CEAG','Eaton','Cooper','Crouse-Hinds','Appleton','ATX','Legrand','Bartec','Pepperl+Fuchs','Hawke','CMP','Peppers','Cortem','Feam','Scame','Schneider','Technor','Marechal','Nemetris','Cemp','Dräger','MSA','Oldham','Endress+Hauser','Emerson','Asco','Bürkert','Sew','Nord','Soler & Palau','Capri','Maréchal','Draeger','Teledyne','Systemair','Sodeca','Graco','Innomotics'];
 function valeursPlaque(L){
   const T=(L||[]).join('\n').replace(/[‐‑‒–—−]/g,'-').replace(/T\s?a(?:mb)?\b[^\n]*?°\s*C/gi,' ').replace(/-?\s?\d\d\s*°\s*C\s*(?:≤|<|à|\.\.)[^\n]*/g,' '), N='(\\d+(?:[.,]\\d+)?)', M='(\\d+(?:[.,]\\d+)?(?:\\s*[\\/-]\\s*\\d+(?:[.,]\\d+)?)*)', o={};
   const f=(k,r)=>{ const m=T.match(r); if(m) o[k]=m[1].replace(/\s*([\/x×-])\s*/g,'$1').replace(/\./g,',').trim(); };
@@ -454,7 +458,7 @@ function couverture(l,rs){ if(rs.some(o=>o.zones.some(z=>z.d==null))) return 1; 
 function decision(l,rs){ const z=rs.flatMap(o=>o.zones).filter(x=>x.d!==0), r=[], cv=couverture(l,rs), lieu=l.ext?"l'emplacement":'le local';
   const bt=rs.map((o,i)=>[o,l.src[i]]).filter(([o])=>o.bat);
   for(const [o,s] of bt){ r.push(`Ventilation : ${nf(o.bat.Qa,0)} m³/h pour ${nf(o.bat.Qreq,0)} m³/h exigés.`);
-    if(l.v.type==='n'&&!l.ext&&s.usage!=='stat'){ const V=l.L*l.l*l.h; r.push(`Ventilation naturelle : volume du local ${nf(V,0)} m³, ${V>=2.5*o.bat.Qreq?'au moins égal':'inférieur'} à 2,5 fois le débit exigé (${nf(2.5*o.bat.Qreq,0)} m³)${V>=2.5*o.bat.Qreq?'':' : à corriger'}.`); }
+    if(!l.ext&&s.usage!=='stat'){ const V=l.L*l.l*l.h; if(l.v.type==='n'||V<2.5*o.bat.Qreq) r.push(`${l.v.type==='n'?'Ventilation naturelle':"En cas d'arrêt de la ventilation"} : volume du local ${nf(V,0)} m³, ${V>=2.5*o.bat.Qreq?'au moins égal':'inférieur'} à 2,5 fois le débit exigé (${nf(2.5*o.bat.Qreq,0)} m³)${V>=2.5*o.bat.Qreq?'':' : à corriger'}.`); }
     if(o.attente) r.push(...o.alertes);
     else if(!o.total&&!l.ext) r.push(`Zone 1 limitée à ${nf(o.zones[0].d)} m autour des batteries, reste hors zone : INRS ED 6120, § 4.4.`);
     if(s.usage!=='stat'&&s.chargeur!=='fin'&&+s.In){ const P=(+s.n)*(+s.N)*(s.techno==='nicd'?1.6:2.4)*(+s.In)/1000; r.push(`Puissance de charge estimée à ${nf(P,0)} kW : ${P>50?'au-dessus':'au-dessous'} du seuil de déclaration de 50 kW (rubrique ICPE 2925-1, France).`); } }
@@ -610,6 +614,23 @@ function depuisPhoto(j){
   for(const q of liste(j.inflammation)) if(IGN.some(i=>i[0]===q.k)) ig[q.k]={e:'n',t:bref(q.t,140)};
   return {loc:{nom:bref(j.nom,60)||'Local sur photo',mod:'photo',L,l,h,T:25,ext,v,src,eq:liste(j.materiel).slice(0,10).map(m=>({nom:bref(m.nom,60)||'Matériel',zone:'h',pl:bref(m.plaque,80),aut:1})),af,ig,ck:{},conf:[...new Set(c)],constats:(Array.isArray(j.constats)?j.constats:[]).slice(0,6).map(t=>bref(t,200)).filter(Boolean)},
     poses:liste(j.poses).filter(p=>Object.hasOwn(PANNEAUX,p.code)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1).slice(0,8).map(p=>({code:p.code,photo:Math.max(1,Math.round(+p.photo)||1),x:+p.x,y:+p.y}))}; }
+/* Catalogue du matériel (lib/catalogue.js) : recherche, conversion et contrôle. Sans catalogue chargé, tout reste vide. */
+const K_=()=>self.KAT||{docs:{},mat:[],el:[],ch:[],cg:{},bl:[],bt:[],lu:''};
+const katM=x=>{ const [t,d,r,nom,pl,c,note,Q]=x, D=K_().docs[d]; return {id:d+'|'+r,t,f:D[0],r,nom,pl,c:c||{},note:note||'',Q,src:`${D[1]}, ${D[2]}`,url:D[3]}; };
+const katTous=()=>K_().mat.map(katM), katDe=id=>id&&katTous().find(m=>m.id===id)||null;
+/* Références d'un type, filtrées par mots */
+function katCherche(t,mots){ const n=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/,/g,'.'), W=n(mots||'').split(/\s+/).filter(Boolean); return katTous().filter(m=>m.t===t).filter(m=>{ const s=n([m.f,m.r,m.nom,m.pl,m.c.P&&m.c.P+' kW',m.c.I&&m.c.I+' A',m.c.M,m.c.dc].filter(Boolean).join(' ')); return W.every(w=>s.includes(w)); }); }
+/* Références dont le marquage convient à la zone, au produit et à la température du local */
+function katAdapte(t,e,T){ return e?katTous().filter(m=>m.t===t&&verdict(lirePlaque(m.pl),e,{pe:t==='pe',T:+T||0}).ok===true):[]; }
+/* Écarts entre une plaque confirmée et le catalogue : signe d'une autre version ou d'une contrefaçon */
+function katEcart(pl,m){ const a=lirePlaque(pl), b=m&&lirePlaque(m.pl), R=[]; if(!a||!b||a.vide) return R; const d=(n,x,y)=>{ if(x!=null&&y!=null&&String(x)!==String(y)) R.push(`${n} : ${x} sur la plaque, ${y} au catalogue`); };
+  d('catégorie gaz',a.catG,b.catG); d('groupe de gaz',a.gg&&a.gg+(a.h2?'+H₂':''),b.gg&&b.gg+(b.h2?'+H₂':'')); const c=x=>(x||'').replace(/[^A-Z\d]/gi,'').toUpperCase().replace(/[XU]$/,''); if(a.cert&&b.cert&&c(a.cert)!==c(b.cert)) d('certificat',a.cert,b.cert);
+  if(a.classe&&b.classe&&TMAX[a.classe]>TMAX[b.classe]) d('classe de température',a.classe,b.classe); return R; }
+/* Batteries : chariots, éléments, chargeurs, blocs */
+const katElements=()=>K_().el.flatMap(([f,te,d,L])=>L.flatMap(([a,n0,n1,n2])=>[...Array.from({length:n1-n0+1},(_,i)=>n0+i),...(n2?[n2]:[])].map(n=>({id:`${n} ${f} ${n*a}`,f,te,Ah:n*a,n,src:K_().docs[d]}))));
+const katChariots=()=>K_().ch.map(([d,ty,m,V,Ah])=>({id:d+'|'+m,m:`${K_().docs[d][0]} ${m}`,ty,V,Ah,src:K_().docs[d]}));
+const katBlocs=()=>K_().bl.map(([m,V,Ah])=>({id:m,V,Ah,n:V/2,src:K_().docs.yu}));
+const katBout=g=>K_().bt.map(([z,m,kg,h,d],i)=>({id:`${z} ${m} ${String(kg).replace('.',',')} kg`,g:z,m,kg,h,d})).filter(x=>x.g===g);
 
 </script>
 <script>
@@ -707,13 +728,14 @@ const calc=l=>{ const r=l.src.map(s=>calcSource(l,s)); const cum=r.filter(o=>o.x
 const OBJS={batterie:[['chariot','Chariots et chargeurs'],['racks','Racks et onduleur']],liquide:[['bidons','Bidons sur rétention'],['futs','Fûts sur rétention'],['transvasement','Poste de transvasement'],['cuve','Cuve de mélange avec agitateur'],['machine','Machine à rouleaux et bac'],['pompe','Pompe'],['distributeur','Poste de distribution']],gaz:[['vanne','Vanne et brides'],['chaudiere','Chaudière et rampe gaz'],['bouteilles','Bouteilles et détendeur']],poussiere:[['vis','Vis de transfert et trémies'],['silo','Silo']]};
 const FICHE={batterie:[['marque','Marque et modèle du chargeur'],['freq','Charges par jour et durée'],['appoint',"Appoint d'eau : qui, où, quand"]],
   liquide:[['proc','Procédé ou opération'],['qte','Quantité stockée ou utilisée par jour'],['freq','Fréquence et durée d\'ouverture'],['mention','Mentions de danger (H224, H225, H226)'],['mach','Machine : marque, type, année'],['ign',"Sources d'inflammation relevées"]],
-  gaz:[['proc','Équipement et usage'],['age','Âge et état des joints'],['ign',"Sources d'inflammation relevées"]],
+  gaz:[['proc','Équipement et usage'],['bout','Bouteilles : type, contenance, nombre'],['age','Âge et état des joints'],['ign',"Sources d'inflammation relevées"]],
   poussiere:[['proc','Procédé ou opération'],['qte','Débit ou quantité'],['mach','Machine : marque, type, année'],['ign',"Sources d'inflammation relevées"]]};
 function formSource(b,s,i){
   const T=[['batterie','Batterie en charge (hydrogène)'],['liquide','Liquide inflammable'],['gaz','Gaz sous pression'],['poussiere','Poussière combustible']];
   let h=`<fieldset><legend>Source ${i+1}</legend><div class="g">${txt(b+'.nom','Description','big')}${sel(b+'.type','Type de source',T,'big')}`;
+  h+=katSource(b,s);
   if(s.type==='batterie'){
-    h+=sel(b+'.usage','Usage',[['trac','Traction (chariots)'],['stat','Stationnaire (onduleur)']])+sel(b+'.techno','Technologie',[['pb','Plomb ouvert'],['vrla','Plomb étanche (VRLA)'],['nicd','NiCd ouvert'],['li','Lithium-ion']])+num(b+'.n','Éléments par batterie','48 V plomb = 24')+num(b+'.N','Batteries simultanées');
+    h+=sel(b+'.usage','Usage',[['trac','Traction (chariots)'],['stat','Stationnaire (onduleur)']])+sel(b+'.techno','Technologie',[['pb','Plomb ouvert'],['vrla','Plomb étanche (VRLA)'],['nicd','NiCd ouvert'],['li','Lithium-ion']])+(s.usage==='stat'?'':num(b+'.Crt','Capacité (Ah en 5 h)','pour information'))+num(b+'.n','Éléments par batterie','48 V plomb = 24')+num(b+'.N','Batteries simultanées');
     if(s.usage==='stat') h+=num(b+'.Crt','Capacité (Ah)')+sel(b+'.mode','Régime',[['b','Charge rapide'],['f','Floating']]);
     else h+=chk(b+'.rap','Charge rapide (zone portée à 1 m)')+sel(b+'.chargeur','Courant de fin de charge',[['fin','Connu'],['reg','Régulé, courant inconnu'],['non','Non régulé ou inconnu']])+(s.chargeur==='fin'?num(b+'.Ifin','I fin de charge (A)'):num(b+'.In','Courant max chargeur (A)'));
   } else if(s.type==='poussiere'){
@@ -878,9 +900,10 @@ function avis(l,rs,q){ const M=matos(l,rs,q), {e,hs,v}=M, z=zoneQ(rs,q), O=[], [
   else if(!e){ k='voir'; t='À compléter'; O.push(...v.l); }
   else if(q.ill){ k='non'; t='Inadapté en l\'état'; O.push('Plaque absente ou illisible : la conformité ne peut pas être démontrée.','Retrouver l\'attestation de conformité de l\'appareil, sinon le remplacer.'); }
   else if(!String(q.pl||'').trim()){ k='voir'; t='À compléter'; O.push('Marquage à relever.'); }
-  else if(q.alu){ k='voir'; t='À vérifier'; O.push('Marquage lu sur la photo : comparer avec la plaque, corriger, puis confirmer.'); }
+  else if(q.alu){ k='voir'; t='À vérifier'; O.push(q.alu==='k'?'Marquage repris du catalogue : comparer avec la plaque réelle, corriger, puis confirmer.':'Marquage lu sur la photo : comparer avec la plaque, corriger, puis confirmer.'); }
   else if(v.ok===false){ k='non'; t='Inadapté'; O.push(...v.l,'Remplacer par un matériel marqué au minimum '+e.marq+', ou le déplacer hors zone.',...(v.av||[])); }
   else { k='ok'; t='Adapté'; O.push(`Marquage adapté à la zone ${e.z} et au produit.`,...(v.av||[])); if(!q.mt&&typeQ(q)!=='pe') O.push('Borne de terre extérieure à relever.'); }
+  if(q.kt&&!q.alu&&!q.ill&&e){ const D=katEcart(q.pl,katDe(q.kt)); if(D.length){ O.push(`Différent du catalogue du fabricant (${D.join(' ; ')}) : demander l'attestation de conformité au fabricant avant de conclure.`); if(k==='ok'){ k='voir'; t='Plaque à vérifier'; } } }
   if(z!=null&&z!==q.zone){ O.push(`À ${nf(+q.dm,2)} m de la source, le calcul donne : ${nomZ(z).toLowerCase()}. L'emplacement choisi est différent.`); if(k==='ok'&&z!=='h'&&(q.zone==='h'||z%10<q.zone%10)){ k='voir'; t='Zone à vérifier'; } }
   if(rel.length){ O.push(...rel); if(k==='ok'){ k='voir'; t=hs?'À corriger':'Marquage adapté, à corriger'; } }
   O.push(...sn);
@@ -908,8 +931,9 @@ const ETAPES=['Photos','Plaque','Sur place','Avis'];
 const pastille=A=>`<span class="pst ${A.k}">${esc(A.t)}</span>`;
 const chp=(p,d,lu)=>Array.isArray(d[1])?sel(p,d[0],d[1]):txt(p,d[0]+(d[1]?` (${d[1]})`:''),lu?'lu':'').replace('<input ',/^(Filetage|Dernier|Indice)/.test(d[0])?'<input ':'<input inputmode="decimal" ');
 function carteEq(l,li,q,i,rs,b){ const B=`${b}.eq.${i}`, t=typeQ(q), n=eqO.st, src=l.src.map((s,n)=>[String(n),`${n+1}. ${s.nom}`]), lit=lectPl[q.id];
-  const corps={1:()=>`<p class="q">Avez-vous des photos de l'appareil ?</p><div class="eqp">${slot(li,i,q,'fE',"Photo de l'appareil")}${slot(li,i,q,'fP','Photo de la plaque')}</div><p class="hint">${peutLire()?'La plaque est lue sur la photo et la fiche se remplit. De près, bien à plat, sans reflet.':'Le marquage sera à recopier à l\'étape suivante.'}</p>${chk(B+'.ill','Plaque absente ou illisible')}`,
-  2:()=>`${lit?'<p class="q" role="status">Lecture de la plaque…</p>':aLu(q)?`<div class="lue"><p><b>Rempli depuis la photo.</b> Comparez avec la plaque et corrigez si besoin.</p><button data-a="plok" data-q="${esc(q.id||'')}">J'ai vérifié sur la plaque</button></div>`:''}${q.fP&&urlPh(q.fP)?`<img class="plq" src="${esc(urlPh(q.fP))}" alt="Photo de la plaque">`:''}
+  if(katO===q.id) return katPanneau(q);
+  const corps={1:()=>`${katBouton(q)}<p class="q">Avez-vous des photos de l'appareil ?</p><div class="eqp">${slot(li,i,q,'fE',"Photo de l'appareil")}${slot(li,i,q,'fP','Photo de la plaque')}</div><p class="hint">${peutLire()?'La plaque est lue sur la photo et la fiche se remplit. De près, bien à plat, sans reflet.':'Le marquage sera à recopier à l\'étape suivante.'}</p>${chk(B+'.ill','Plaque absente ou illisible')}`,
+  2:()=>`${katBouton(q)}${lit?'<p class="q" role="status">Lecture de la plaque…</p>':aLu(q)?`<div class="lue"><p><b>Rempli depuis ${q.alu==='k'||!q.alu&&q.kt&&!q.fP?'le catalogue':'la photo'}.</b> Comparez avec la plaque et corrigez si besoin.</p><button data-a="plok" data-q="${esc(q.id||'')}">J'ai vérifié sur la plaque</button></div>`:''}${q.fP&&urlPh(q.fP)?`<img class="plq" src="${esc(urlPh(q.fP))}" alt="Photo de la plaque">`:''}
    <div class="g"><label class="big ${q.alu?'lu':''}"><span>Marquage ATEX</span><textarea id="${B}.pl" data-p="${B}.pl" rows="2" placeholder="II 2 G Ex db IIC T4 Gb" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(q.pl||'')}</textarea></label>${txt(B+'.ref','Fabricant et référence','big')}${carQ(q).map(k=>chp(`${B}.c.${k}`,CAR[k],q.clu?.[k])).join('')}</div>
    ${q.txt?.length?`<details><summary>Texte lu sur la photo</summary><p class="hint">Touchez une ligne pour l'ajouter au marquage.</p><div class="lig">${q.txt.map((t,n)=>`<button class="x" data-a="ajl" data-l="${li}" data-i="${i}" data-v="${n}">${esc(t)}</button>`).join('')}</div></details>`:''}${q.fP&&peutLire()&&!lit?`<div class="row"><button class="x" data-a="relire" data-l="${li}" data-i="${i}">Relire la photo</button></div>`:''}`,
   3:()=>`<div class="g">${src.length>1?sel(B+'.ds','Source la plus proche',src,'big'):''}${num(B+'.dm','Distance à la source (m)','','any','donne la zone')}${sel(B+'.zone','Emplacement',ZO)}${FTY[t][1].map(k=>chp(`${B}.s.${k}`,SITE[k])).join('')}${t==='pe'?'':sel(B+'.mt','Borne de terre extérieure',MT)}${sel(B+'.et','État constaté',ETQ)}${t==='pe'?'':txt(B+'.cab','Câble et presse-étoupe','big','U-1000 RVFV 3G2,5 ; Ex db M20')}${txt(B+'.obs','Observation','big')}</div>`,
@@ -920,7 +944,50 @@ function carteEq(l,li,q,i,rs,b){ const B=`${b}.eq.${i}`, t=typeQ(q), n=eqO.st, s
 const ligneEq=(l,li,q,i,rs)=>{ const u=q.fE&&urlPh(q.fE), t=typeQ(q); return `<li><button data-a="eqouv" data-l="${li}" data-i="${i}">${u?`<img src="${esc(u)}" alt="">`:`<span class="ic">${icq(t)}</span>`}<span class="nm"><b>${esc(q.nom||TYQ[t][0])}</b><small>${esc(nomZ(q.zone))}${q.ref?', '+esc(q.ref):''}</small></span>${pastille(avis(l,rs,q))}</button></li>`; };
 const bilan=(l,rs)=>{ const n={ok:0,non:0,voir:0}; l.eq.forEach(q=>n[avis(l,rs,q).k]++); return l.eq.length?`${n.ok} adapté${n.ok>1?'s':''}, ${n.non} inadapté${n.non>1?'s':''}, ${n.voir} à compléter ou corriger`:'Aucun appareil relevé.'; };
 function vueMatos(){ const e=E_(), li=S.li, l=e.locaux[li]; if(!l) return '<p>Aucun local dans cette étude.</p>'; const rs=calc(l), b=`etudes.${S.cur}.locaux.${li}`, pr=l.mat==='pr', i=eqO?l.eq.findIndex(q=>q.id===eqO.id):-1; if(i<0) eqO=null; else if(!pr) return carteEq(l,li,l.eq[i],i,rs,b);
-  return `${e.locaux.length>1?`<label><span>Local</span><select id="mloc">${e.locaux.map((x,n)=>`<option value="${n}"${n===li?' selected':''}>${esc(x.nom)}</option>`).join('')}</select></label>`:`<h2>${esc(l.nom)}</h2>`}<div class="vb" role="group" aria-label="Situation du matériel" style="margin-top:12px"><button data-a="mat" data-l="${li}" data-v="ex" aria-pressed="${!pr}">Existant à contrôler</button><button data-a="mat" data-l="${li}" data-v="pr" aria-pressed="${pr}">À choisir</button></div>${pr?htmlGuide(l,rs,1).replace(/ Pour contrôler une plaque[^<]*/,''):eqT?`<section class="typs"><button class="rl" data-a="eqtyp">‹ Retour à la liste du matériel</button><h3>Quel matériel ajouter ?</h3><div>${Object.entries(TYQ).map(([k,x])=>`<button data-a="eqaj" data-l="${li}" data-v="${k}">${icq(k)}<span>${x[0]}</span></button>`).join('')}</div><button class="x" data-a="eqtyp">Annuler</button></section>`:`<button class="k ajt" data-a="eqtyp">+ Ajouter un matériel</button><p class="hint" id="bil-${li}">${bilan(l,rs)}</p><ul class="leq">${l.eq.map((q,n)=>ligneEq(l,li,q,n,rs)).join('')}</ul>`}`; }
+  return `${e.locaux.length>1?`<label><span>Local</span><select id="mloc">${e.locaux.map((x,n)=>`<option value="${n}"${n===li?' selected':''}>${esc(x.nom)}</option>`).join('')}</select></label>`:`<h2>${esc(l.nom)}</h2>`}<div class="vb" role="group" aria-label="Situation du matériel" style="margin-top:12px"><button data-a="mat" data-l="${li}" data-v="ex" aria-pressed="${!pr}">Existant à contrôler</button><button data-a="mat" data-l="${li}" data-v="pr" aria-pressed="${pr}">À choisir</button></div>${pr?katChoix(l,li,rs)+htmlGuide(l,rs,1).replace(/ Pour contrôler une plaque[^<]*/,''):eqT?`<section class="typs"><button class="rl" data-a="eqtyp">‹ Retour à la liste du matériel</button><h3>Quel matériel ajouter ?</h3><div>${Object.entries(TYQ).map(([k,x])=>`<button data-a="eqaj" data-l="${li}" data-v="${k}">${icq(k)}<span>${x[0]}</span></button>`).join('')}</div><button class="x" data-a="eqtyp">Annuler</button></section>`:`<button class="k ajt" data-a="eqtyp">+ Ajouter un matériel</button><p class="hint" id="bil-${li}">${bilan(l,rs)}</p><ul class="leq">${l.eq.map((q,n)=>ligneEq(l,li,q,n,rs)).join('')}</ul>`}`; }
+
+/* Catalogue du matériel dans l'interface. katO : appareil dont le catalogue est ouvert ; q.kt et l.ret gardent les références choisies */
+let katO=null, katQ='';
+const katLien=m=>`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.src)}</a>`;
+const katVal=m=>Object.entries(m.c).map(([k,v])=>`${CAR[k][0]} ${v}${CAR[k][1]?' '+CAR[k][1]:''}`).join(', ');
+const katLigne=(m,act)=>`<li><b>${esc(m.f)} ${esc(m.r)}</b><p>${esc(m.nom)}</p><code>${esc(m.pl)}</code>${katVal(m)?`<p class="hint">${esc(katVal(m))}</p>`:''}${m.note?`<p class="hint">${esc(m.note)}</p>`:''}<p class="hint">Source : ${katLien(m)}</p>${act}</li>`;
+const katListe=q=>{ const L=katCherche(typeQ(q),katQ); return L.length?L.map(m=>katLigne(m,`<button data-a="katpr" data-q="${esc(q.id)}" data-v="${esc(m.id)}">Choisir</button>`)).join(''):'<li>Aucune référence trouvée. Prenez la photo de la plaque ou saisissez le marquage.</li>'; };
+const katBouton=q=>{ const n=katCherche(typeQ(q),'').length, m=katDe(q.kt); return n||m?`<div class="katb">${m?`<p class="hint">Catalogue : ${esc(m.f)} ${esc(m.r)}. Source : ${katLien(m)}</p>`:''}${n?`<button data-a="katouv" data-q="${esc(q.id||'')}">Choisir dans le catalogue (${n})</button>`:''}</div>`:''; };
+function katPanneau(q){ return `<article class="fiq"><button class="x" data-a="katfin">‹ Retour à la fiche</button><h3>Catalogue : ${esc(TYQ[typeQ(q)][0].toLowerCase())}</h3><p class="hint">Valeurs relevées le ${esc(K_().lu)} dans les documents des fabricants. La plaque de l'appareil prévaut.</p><label><span>Rechercher : fabricant, référence, puissance…</span><input id="katq" type="search" value="${esc(katQ)}" autocomplete="off"></label><ul class="kat" id="katl">${katListe(q)}</ul></article>`; }
+/* Une valeur déjà confirmée sur la plaque n'est jamais remplacée */
+function katPrend(q,m){ q.kt=m.id; if(!String(q.pl||'').trim()||q.alu){ q.pl=m.pl; q.alu='k'; } if(!String(q.ref||'').trim()||q.alu==='k') q.ref=m.f+' '+m.r; const ok=carQ(q); for(const [k,v] of Object.entries(m.c)) if(ok.includes(k)&&(!String(q.c?.[k]??'').trim()||q.clu?.[k])){ (q.c??={})[k]=v; (q.clu??={})[k]=1; } }
+/* Matériel à choisir : références adaptées à chaque emplacement */
+const KTY=['lu','bo','co','pc','mo','ve','de','pe','ev','pu'];
+function katChoix(l,li,rs){ const Z=emplacements(rs).filter(z=>z!=='h'), R=l.ret||{}; if(!K_().mat.length) return ''; const H=Z.map(z=>{ const e=exigences(z,rs); return e?`<h3 class="cz"><span class="z z${z}">${nomZ(z)}</span></h3><p>Exigé au minimum : <code>${esc(e.marq)}</code></p>${KTY.map(t=>{ const L=katAdapte(t,e,l.T), n=L.filter(m=>R[z+'|'+m.id]).length; return L.length?`<details class="katd" id="katd-${z}-${t}"${katD[z+t]?' open':''}><summary data-a="katd" data-v="${z}${t}">${TYQ[t][0]} <span class="hint">${L.length} référence${L.length>1?'s':''}${n?`, ${n} retenue${n>1?'s':''}`:''}</span></summary><ul class="kat">${L.map(m=>{ const k=z+'|'+m.id; return katLigne(m,`<button data-a="katret" data-v="${esc(k)}" aria-pressed="${!!R[k]}"${R[k]?' class="k"':''}>${R[k]?'Retenu':'Retenir'}</button>`); }).join('')}</ul></details>`:`<p class="hint">${TYQ[t][0]} : aucune référence du catalogue ne convient ici.</p>`; }).join('')}`:''; }).join(''); return H?`<h2 class="cm">Références adaptées</h2><p class="hint">Marquage comparé à la zone, au produit et à la température du local. À confirmer avec le fabricant à la commande.</p>${H}`:''; }
+const katD={};
+const katRetenus=(l,rs)=>Object.keys(l.ret||{}).filter(k=>l.ret[k]).map(k=>{ const n=k.indexOf('|'), z=k.slice(0,n), m=katDe(k.slice(n+1)); if(!m) return null; const e=emplacements(rs).includes(z)?exigences(z,rs):null; return [z,m,!!e&&verdict(lirePlaque(m.pl),e,{pe:m.t==='pe',T:+l.T||0}).ok===true]; }).filter(Boolean);
+function katRapport(l,h,tb,p,rs){ const K=katRetenus(l,rs); if(!K.length) return; h(3,'Matériel retenu au catalogue'); tb(['Emplacement','Matériel','Fabricant et référence','Marquage du catalogue','Avis','Source'],K.map(([z,m,ok])=>[nomZ(z),TYQ[m.t][0],m.f+' '+m.r,m.pl,ok?'Adapté':'Ne convient plus au zonage actuel',m.src])); p(`Marquages relevés le ${K_().lu} dans les documents des fabricants, à confirmer à la commande.`); }
+/* Sources : batterie, chargeur, blocs, bouteilles */
+const katSel=(b,k,l,o,v)=>`<label class="big"><span>${l}</span><select id="${b}.k${k}" data-kat="${k}" data-b="${b}"><option value="">Choisir…</option>${o.map(([g,L])=>`<optgroup label="${esc(g)}">${L.map(([x,t])=>`<option value="${esc(x)}"${x===v?' selected':''}>${esc(t)}</option>`).join('')}</optgroup>`).join('')}</select></label>`;
+const grp=(L,f)=>Object.entries(L.reduce((a,x)=>{ (a[f(x)]??=[]).push(x); return a; },{}));
+/* Un choix n'est affiché que si les valeurs saisies lui correspondent encore */
+function katSource(b,s){ if(!K_().ch.length) return ''; const c={...s.k_}, X=(L,k,f)=>{ const x=L.find(x=>x.id===c[k]); if(!x||!f(x)) delete c[k]; }; let h=''; X(katChariots(),'ch',x=>x.V/2===+s.n&&x.Ah===+s.Crt); X(katElements(),'el',x=>x.Ah===+s.Crt); X(katBlocs(),'bl',x=>x.Ah===+s.Crt); if(+c.cg!==+s.In) delete c.cg;
+  if(s.type==='batterie'&&s.techno!=='li'){ if(s.usage==='stat') h=katSel(b,'bl','Bloc batterie',[['Yuasa SWL, plomb étanche',katBlocs().map(x=>[x.id,`${x.id}, ${x.V} V, ${nf(x.Ah)} Ah`])]],c.bl)+(c.bl?`<label><span>Nombre de blocs en série</span><input id="${b}.knb" type="number" inputmode="numeric" min="1" step="1" data-kat="nb" data-b="${b}" value="${esc(c.nb??'')}"></label>`:'');
+    else { const V=(+s.n||0)*2, A=K_().cg[V]||[]; h=katSel(b,'ch','Chariot',grp(katChariots(),x=>x.ty).map(([g,L])=>[g,L.map(x=>[x.id,`${x.m}, ${x.V} V, ${x.Ah} Ah`])]),c.ch)+katSel(b,'el','Type d\'élément',grp(katElements(),x=>`${x.f} (${x.te==='pb'?'plomb ouvert':'plomb étanche gel'}), Hawker`).map(([g,L])=>[g,L.map(x=>[x.id,`${x.id} Ah`])]),c.el)+`<label><span>Tension de la batterie</span><select id="${b}.kv" data-kat="v" data-b="${b}">${[...new Set([24,36,48,72,80,...(V?[V]:[])])].sort((x,y)=>x-y).map(x=>`<option value="${x}"${x===V?' selected':''}>${x} V</option>`).join('')}</select></label>`+(A.length?katSel(b,'cg','Chargeur',[[`Fronius Selectiva 4.0, ${V} V`,A.map(x=>[String(x),`${x} A au maximum`])]],c.cg):''); } }
+  else if(s.type==='gaz'){ const g={c3h8:'propane',c4h10:'butane'}[s.prod], L=g?katBout(g):[]; if(L.length) h=katSel(b,'bt','Bouteille',[[`Bouteilles de ${g}`,L.map(x=>[x.id,`${x.m}, ${nf(x.kg)} kg`])]],c.bt)+(c.bt?`<label><span>Nombre de bouteilles</span><input id="${b}.knt" type="number" inputmode="numeric" min="1" step="1" data-kat="nt" data-b="${b}" value="${esc(c.nt??'')}"></label>`:''); }
+  return h?`<div class="big kats"><b>Choisir dans le catalogue</b><div class="g">${h}</div><p class="hint">${s.type==='gaz'?'Contenances relevées par Selectra dans les fiches des fournisseurs.':'Valeurs des catalogues, à comparer avec la plaque de la batterie et du chargeur.'}</p></div>`:''; }
+function katChoisi(t){ const s=lire(t.dataset.b), k=t.dataset.kat, v=t.value; if(!s) return; const c=s.k_??={}; c[k]=v; const fi=s.fi??={};
+  if(k==='ch'){ const x=katChariots().find(x=>x.id===v); if(x){ s.n=x.V/2; s.Crt=x.Ah; s.techno='pb'; fi.mach=x.m; delete c.el; delete c.cg; } }
+  else if(k==='el'){ const x=katElements().find(x=>x.id===v); if(x){ s.Crt=x.Ah; s.techno=x.te; } }
+  else if(k==='v'){ s.n=+v/2; delete c.v; delete c.ch; delete c.cg; }
+  else if(k==='cg'&&v){ s.chargeur='reg'; s.In=+v; fi.marque=`Fronius Selectiva 4.0, ${s.n*2} V, ${v} A`; }
+  else if(k==='bl'||k==='nb'){ const x=katBlocs().find(x=>x.id===c.bl); if(x){ c.nb=Math.max(1,Math.round(+c.nb||(+s.n||x.n)/x.n)); s.n=c.nb*x.n; s.Crt=x.Ah; s.techno='vrla'; } }
+  else if(k==='bt'||k==='nt'){ const x=katBout({c3h8:'propane',c4h10:'butane'}[s.prod]).find(x=>x.id===c.bt); if(x){ c.nt=Math.max(1,Math.round(+c.nt||1)); s.obj='bouteilles'; fi.bout=`${c.nt} × ${x.m} ${nf(x.kg)} kg, ${x.g}, ${nf(c.nt*x.kg)} kg de gaz au total`; } }
+  touche(); rendre(); }
+addEventListener('change',ev=>{ if(ev.target.dataset?.kat) katChoisi(ev.target); });
+addEventListener('input',ev=>{ if(ev.target.id!=='katq') return; katQ=ev.target.value; const q=chercheQ(katO)[2]; if(q) $('katl').innerHTML=katListe(q); });
+function katClic(a,b,l){ if(a==='katd'){ katD[b.dataset.v]=!katD[b.dataset.v]; return; }
+  if(a==='katret'){ const k=b.dataset.v, y=scrollY; l.ret??={}; if(l.ret[k]) delete l.ret[k]; else l.ret[k]=1; touche(); rendre(); scrollTo(0,y); return; }
+  if(a==='katfin'&&histo) return fermerFiche();
+  if(a==='katouv'){ katO=b.dataset.q; katQ=''; pousser(); }
+  else if(a==='katfin') katO=null;
+  else if(a==='katpr'){ const [e,,q]=chercheQ(b.dataset.q), m=katDe(b.dataset.v); katO=null; if(q&&m){ katPrend(q,m); if(eqO) eqO.st=2; ajuster(); marquer(e); } }
+  rendre(); $('vue').scrollIntoView(); }
 
 function vueOutils(){ const m=S.out.mel; return `<section class="tool"><h2>Vérifier une plaque</h2><p>Lecture d'un marquage ATEX, ancien ou actuel, face à un produit et une zone.</p><div class="g">${txt('out.pl','Marquage','big','II 2 G Ex db IIC T4 Gb')}${sel('out.prod','Produit',[...SUBST.filter(x=>x.id!=='perso').map(x=>[x.id,x.nom]),...DUST.filter(x=>x.id!=='dperso').map(x=>[x.id,x.nom])])}${sel('out.zone','Zone',[['0','0 ou 20'],['1','1 ou 21'],['2','2 ou 22']])}</div><div class="v row" id="o-pl" style="display:block"></div></section>
   <section class="tool"><h2>LIE d'un mélange de gaz</h2><p>Loi de Le Châtelier, avec une composition de gaz naturel au départ.</p>${m.map((c,i)=>`<div class="g" style="margin-bottom:10px">${txt(`out.mel.${i}.n`,'Composant')}${num(`out.mel.${i}.x`,'Part (% vol)')}${num(`out.mel.${i}.lie`,'LIE (% vol)')}<button class="x" data-a="delmel" data-i="${i}">Retirer</button></div>`).join('')}<div class="row"><button data-a="addmel">Ajouter un composant</button></div><div class="row" id="o-mel"></div></section>
@@ -955,7 +1022,7 @@ function rapport(){ const e=E_(), B=[{logo:1}]; const h=(n,t)=>B.push({h:n,t}), 
     for(const z of emplacements(rs)){ const g=guide(z,rs,l); if(g.length){ h(3,'Choix du matériel, '+(z==='h'?'hors zone':'zone '+z)); tb(['Matériel','ATEX','Antidéflagrant','Marquage ou type','À retenir'],g); } }
     if(l.eq.length&&l.mat!=='pr'){ h(3,'Contrôle du matériel existant'); p(bilan(l,rs)+'.'); tb(['Appareil','Emplacement','Marquage minimal exigé','Plaque relevée','Câble et entrée','Terre extérieure','Avis'],l.eq.map(q=>{ const A=avis(l,rs,q); return [q.nom+(q.ref?` (${q.ref})`:''),(ZO.find(z=>z[0]===q.zone)||[])[1]||'',A.e?A.e.marq:'Matériel standard',q.ill?'absente ou illisible':q.pl?q.pl+(q.alu?' (non vérifié)':''):(q.zone==='h'?'-':'à relever'),q.cab||'-',q.zone==='h'||typeQ(q)==='pe'?'-':(MT.find(x=>x[0]===(q.mt||''))||[])[1],A.t]; }));
       l.eq.forEach((q,i)=>{ if(!q.fE&&!q.fP&&(q.zone==='h'||!q.pl&&!q.ill)) return; const A=avis(l,rs,q); h(3,`${q.nom} : ${A.t.toLowerCase()}`); if(q.fE||q.fP) B.push({phs:[li,i]}); if(A.R.length) tb(['Critère','Plaque','Exigé','Avis'],A.R.map(([c,a,b,o])=>[c,a,b,CP[o][1]])); B.push({ul:[...A.O,...(valsQ(q).length?['Plaque : '+valsQ(q).join(' ; ')+'.']:[]),...releves(q),...(q.dm!=null&&q.dm!==''?[`Relevé à ${nf(+q.dm,2)} m de la source ${(+q.ds||0)+1}, ${l.src[+q.ds||0]?.nom||''}.`]:[]),...(q.obs?['Observation : '+q.obs]:[])]}); }); }
-    else if(l.mat==='pr') p('Matériel à acheter : le choix ci-dessus fixe les marquages minimaux. Contrôler chaque plaque à la réception.');
+    else if(l.mat==='pr'){ katRapport(l,h,tb,p,rs); p('Matériel à acheter : le choix ci-dessus fixe les marquages minimaux. Contrôler chaque plaque à la réception.'); }
     h(3,'Exigences contrôlées'); tb(['Exigence','Origine','Constat'],Object.entries(exigLocal(l)).map(([k,[t,o]])=>[t,o,{o:'Conforme',n:'Non conforme, à corriger',x:'Sans objet'}[l.ck?.[k]]||'À voir']));
     h(3,'Sources d\'inflammation'); tb(['Source','À regarder','Constat','Mesure'],IGN.map(([k,n,q,m])=>[n,q,(IGE.find(x=>x[0]===(l.ig?.[k]?.e||''))||[])[1],l.ig?.[k]?.t||m]));
     const C=cotation(l,rs); p(`Niveau de risque : ${C.t}.`+(C.P?` Présence d'ATEX ${C.P}/4 × source d'inflammation ${C.I}/3 × gravité ${C.G}/3 (${GRAV[C.G].toLowerCase()}) = ${C.n}.`:'')+(l.exp?` Personnes exposées : ${nf(+l.exp,0)}.`:'')); if(l.trav) p('Travaux soumis à autorisation : '+l.trav+'.');
@@ -1001,7 +1068,7 @@ function vueRef(){ const f=(d,a,b)=>esc(texteZone(zoneGaz(d,a,b))); return `<div
   <h2>Produits de la base</h2><p>Valeurs indicatives. La FDS du produit réel prévaut.</p>${T(['Produit','LIE %','LSE %','TAI °C','PE °C','Groupe','Classe'],SUBST.filter(s=>s.id!=='perso').map(s=>[s.nom,nf(s.lie),nf(s.lse),s.tai,s.fp??'gaz',s.grp,classeT(s.tai)]))}
   <h2>Poussières</h2><p>Surface ≤ 2/3 de la température d'inflammation du nuage, et ≤ température de la couche de 5 mm − 75 °C.</p>${T(['Groupe','Définition','Exemples'],[['IIIA','particules combustibles de plus de 500 µm','fibres, peluches'],['IIIB','poussière non conductrice, plus de 10³ Ω·m','farine, sucre'],['IIIC','poussière conductrice, 10³ Ω·m au plus','aluminium, magnésium']])}
   <h2>Textes utilisés</h2>${T(['Texte','Usage','Édition'],[['NF EN IEC 60079-10-1','zonage gaz','IEC 2020'],['NF EN 60079-10-2','zonage poussières','2015, révisée par IEC 60079-10-2:2026'],['NF EN 60079-14','choix et installation','EN IEC 2024 ; l\'édition 2014 est retirée au plus tard le 4 octobre 2027'],['NF EN 60079-17','inspection, entretien','IEC 2023'],['NF EN IEC 62485-2','batteries stationnaires','2018'],['NF EN 62485-3','batteries de traction','2014'],['INRS ED 6120','charge des batteries au plomb : zonage, chargeurs, éclairage','avril 2018, France'],['NF EN IEC 60079-0','marquage, borne de terre extérieure','IEC 2026'],['Code du travail R4227-42 à R4227-54','évaluation, zones, signalisation, DRPCE','France'],['Arrêté du 8 juillet 2003','formation, autorisation de travail, vérification avant mise en service','France'],['Arrêté du 4 novembre 1993 ; NF EN ISO 7010','signalisation, dessin des panneaux','France'],['NF EN 1127-1 ; guide INRS-Ineris Omega 36','sources d\'inflammation, méthode','guide d\'octobre 2025'],['Arrêté du 29 mai 2000','ateliers de charge, rubrique ICPE 2925','France'],['Directives 2014/34/UE et 1999/92/CE','matériel ; protection des travailleurs','Union européenne']])}
-  <h2>Le local de charge doit-il être ATEX ?</h2>${T(['Situation','Réponse','Texte'],[['Charge avec dégagement d\'hydrogène, sans mesures en place','Oui, zone 1 dans tout le local','INRS ED 6120, § 4.1'],['Ventilation suffisante et charge asservie','Zone 1 de 0,5 m autour de la batterie, 1 m en charge rapide ; reste hors zone','INRS ED 6120, § 4.4'],['Hydrogène maintenu sous 4 % par la ventilation','Local considéré comme sûr vis-à-vis de l\'explosion','NF EN 62485-3, § 6.2.1'],['Dépassement de 1 % d\'hydrogène, ou arrêt de l\'extraction sans détecteur','Arrêt automatique de la charge et alarme','Arrêté du 29 mai 2000, § 4.9'],['Matériel dans les zones à risque','Réduit au nécessaire et adapté à la zone','Arrêté du 29 mai 2000, § 4.4'],['Lithium-ion','Pas de zone hydrogène en marche normale ; incendie à traiter à part','hors ED 6120, notice du fabricant']])}
+  <h2>Le local de charge doit-il être ATEX ?</h2>${T(['Situation','Réponse','Texte'],[['Charge avec dégagement d\'hydrogène, sans mesures en place','Oui, zone 1 dans tout le local','INRS ED 6120, § 4.1'],['Débit d\'air au moins égal à 4 fois le débit minimal (débit réel) et charge asservie','Zone 1 de 0,5 m autour de la batterie, 1 m en charge rapide ; reste hors zone','INRS ED 6120, § 4.4'],['Hydrogène maintenu sous 4 % par la ventilation','Local considéré comme sûr vis-à-vis de l\'explosion','NF EN 62485-3, § 6.2.1'],['Dépassement de 1 % d\'hydrogène, ou arrêt de l\'extraction sans détecteur','Arrêt automatique de la charge et alarme','Arrêté du 29 mai 2000, § 4.9'],['Matériel dans les zones à risque','Réduit au nécessaire et adapté à la zone','Arrêté du 29 mai 2000, § 4.4'],['Lithium-ion','Pas de zone hydrogène en marche normale ; incendie à traiter à part','hors ED 6120, notice du fabricant']])}
   <p class="hint">Articles non lus dans le texte officiel, faute d'accès libre : NF EN 62485-3 § 6.5 (distances), NF EN IEC 60079-0 § 15 (borne de terre), NF EN 60079-14 § 6.4, 9 et 10 (lus dans une présentation IECEx et une note constructeur de l'édition précédente). À vérifier dans votre exemplaire.</p></div>`; }
 
 /* Bas de page : enregistrement, rapport, export, étape suivante */
@@ -1009,13 +1076,13 @@ const SUITE={etude:['materiel','2. Matériel'],materiel:['risques','3. Risques']
 function bas(v){ const n=SUITE[v]; if(!n) return ''; return `<section class="bas"><p><b id="bas-t" role="status">${texteGarde()}</b><small class="hint">Chaque saisie est gardée sur cet appareil. Le rapport reprend l'étude, le matériel et les risques.</small></p><div class="row"><button data-a="garder">Enregistrer</button>${v==='risques'?'':'<button data-a="vers" data-v="rapport">Voir le rapport</button>'}<button data-a="json">Exporter l'étude</button><button class="k" data-a="vers" data-v="${n[0]}">${v==='risques'?'Voir le rapport':'Étape suivante : '+n[1]} ›</button></div></section>`; }
 /* Retour à l'écran précédent. Chaque écran a son rang dans l'historique, avec la fiche de matériel ouverte */
 const hs=()=>history.state&&typeof history.state.n==='number'?history.state:null; let histo=true, rang=0;
-const etatF=()=>({eq:eqO?{...eqO}:null,t:eqT});
+const etatF=()=>({eq:eqO?{...eqO}:null,t:eqT,k:katO});
 function pousser(){ try{ history.pushState({n:++rang,...etatF()},''); }catch(e){ histo=false; } }
 function ajuster(){ try{ history.replaceState({n:rang,...etatF()},''); }catch(e){ histo=false; } }
 function boutonRet(){ const b=$('n-ret'); if(b) b.hidden=!(eqO||eqT||histo&&rang>0); }
 function fermerFiche(){ if(histo&&rang>0&&(hs()?.eq||hs()?.t)) history.back(); else { eqO=null; eqT=false; rendre(); $('vue').scrollIntoView(); } }
 function retourner(){ if(eqO||eqT) fermerFiche(); else if(histo&&rang>0) history.back(); }
-addEventListener('popstate',()=>{ const h=hs(); if(!h) return; rang=h.n; eqO=h.eq?{...h.eq}:null; eqT=!!h.t; if(eqO&&!chercheQ(eqO.id)[2]) eqO=null; rendre(); scrollTo(0,0); });
+addEventListener('popstate',()=>{ const h=hs(); if(!h) return; rang=h.n; eqO=h.eq?{...h.eq}:null; eqT=!!h.t; katO=h.k||null; if(eqO&&!chercheQ(eqO.id)[2]) eqO=null; rendre(); scrollTo(0,0); });
 
 const VUES={etude:[vueEtude,sorties],risques:[vueRisques],materiel:[vueMatos],outils:[vueOutils,sortiesOutils],rapport:[vueRapport,()=>$('rep').innerHTML=htmlRap(rapport())],references:[vueRef]};
 const vue=()=>VUES[location.hash.slice(1)]?location.hash.slice(1):'etude';
@@ -1044,7 +1111,7 @@ addEventListener('change',async ev=>{ const t=ev.target, p=t.dataset?.p;
   if(!p||t.dataset.r==null) return; const v=t.type==='checkbox'?t.checked:t.value;
   if(/\.p\.grp$/.test(p)&&v===''){ const o=lire(p.slice(0,-4)); if(o) delete o.grp; } else ecrire(p,v); suiteEq(p);
   const q=p.match(/^(.*\.src\.\d+)\.(type|prod)$/);
-  if(q){ const s=lire(q[1]); delete s.p; delete s.dman; if(q[2]==='type') delete s.obj; delete s.dilman; if(q[2]==='type'){ const base={batterie:{usage:'trac',techno:'pb',n:24,N:1,chargeur:'reg',In:30,Ifin:10,Crt:500,mode:'b'},liquide:{prod:'acetone',deg:'s',vol:5,ret:2,uev:.2,k:.5},gaz:{prod:'c3h8',deg:'s',pr:1.5,S:.25,k:.5},poussiere:{prod:'farine_p',deg:'p',couche:'1',nett:'b',confine:true}}[v]; Object.assign(s,base); } }
+  if(q){ const s=lire(q[1]); delete s.p; delete s.k_; if(s.fi) delete s.fi.bout; delete s.dman; if(q[2]==='type') delete s.obj; delete s.dilman; if(q[2]==='type'){ const base={batterie:{usage:'trac',techno:'pb',n:24,N:1,chargeur:'reg',In:30,Ifin:10,Crt:500,mode:'b'},liquide:{prod:'acetone',deg:'s',vol:5,ret:2,uev:.2,k:.5},gaz:{prod:'c3h8',deg:'s',pr:1.5,S:.25,k:.5},poussiere:{prod:'farine_p',deg:'p',couche:'1',nett:'b',confine:true}}[v]; Object.assign(s,base); } }
   modif(p); if(vue()==='outils'||vue()==='materiel'&&!/\.(ty|ill)$/.test(p)){ maj(); } else rendre(); });
 function retire(f,t){ f(); touche(); rendre(); $('msg').innerHTML=`${t} <button data-a="arriere" style="background:transparent;color:inherit;border-color:currentColor;margin-left:10px">Annuler</button>`; clearTimeout(tm); tm=setTimeout(()=>$('msg').textContent='',7000); }
 /* Deux appuis pour supprimer une étude */
@@ -1062,6 +1129,7 @@ addEventListener('click',ev=>{ const b=ev.target.closest?.('[data-a]'); if(!b){ 
   else if(a==='eqtyp'){ if(eqT) return fermerFiche(); eqT=true; pousser(); rendre(); $('vue').scrollIntoView(); }
   else if(a==='eqaj'){ const L=e.locaux[+b.dataset.l], k=b.dataset.v, n=L.eq.filter(q=>q.ty===k).length, q={id:uid(),nom:TYQ[k][0]+(n?' '+(n+1):''),ty:k,zone:String(emplacements(calc(L))[0]??'h'),pl:''}; L.eq.push(q); eqO={id:q.id,st:1}; eqT=false; ajuster(); touche(); rendre(); $('vue').scrollIntoView(); }
   else if(a==='eqouv'){ const L=e.locaux[+b.dataset.l], q=L.eq[i]; if(!q.id||chercheQ(q.id)[2]!==q){ q.id=uid(); sauverLocal(); H.ref=etatH(); } eqO={id:q.id,st:q.fE||q.fP||q.pl||q.ill?4:1}; pousser(); rendre(); $('vue').scrollIntoView(); }
+  else if(/^kat/.test(a)) katClic(a,b,l);
   else if(a==='eqst'&&eqO){ eqO.st=+b.dataset.v; ajuster(); rendre(); $('vue').scrollIntoView(); }
   else if(a==='eqfin'){ sauverLocal(); fermerFiche(); }
   else if(a==='loc'){ S.li=i; sauverLocal(); rendre(); }
@@ -1097,7 +1165,7 @@ addEventListener('click',ev=>{ const b=ev.target.closest?.('[data-a]'); if(!b){ 
 });
 addEventListener('hashchange',()=>{ if(histo&&hs()) return; eqO=null; eqT=false; rang++; ajuster(); rendre(); scrollTo(0,0); });
 let lw=innerWidth; addEventListener('resize',()=>{ if(innerWidth!==lw){ lw=innerWidth; if(vue()==='etude') sorties(); } });
-function demarrer(d){ S=d?.S||charger(); S.out={pl:'II 2 G Ex db IIB T4 Gb',prod:'h2',zone:'1',...DEF_OUT(),...(S.out||{})}; { const h=hs(); if(h&&history.length>1){ rang=h.n; eqO=h.eq?{...h.eq}:null; eqT=!!h.t; } else ajuster(); } repere(); rendre();
+function demarrer(d){ S=d?.S||charger(); S.out={pl:'II 2 G Ex db IIB T4 Gb',prod:'h2',zone:'1',...DEF_OUT(),...(S.out||{})}; { const h=hs(); if(h&&history.length>1){ rang=h.n; eqO=h.eq?{...h.eq}:null; eqT=!!h.t; katO=h.k||null; } else ajuster(); } repere(); rendre();
   if(!window.claude?.use){ sample=null; rendre(); }
   const C=window.claude; C?.hot?.snapshot?.(()=>({S})); if(!C?.use) return;
   C.use('downloads').then(x=>{ dl=x; if(x) for(const i of ['b-word','b-json']) if($(i)) $(i).hidden=false; }).catch(()=>{});
