@@ -2,7 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="theme-color" content="#f9fbf8"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ARCSAFE ATEX"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><title>Étude ATEX</title>
 <link rel="stylesheet" href="fonts/fonts.css">
 <script src="./lib/catalogue.js"></script>
-<script>const VERSION="1.9.0"</script><script src="mobile.js"></script><script src="ocr.js"></script>
+<script>const VERSION="1.10.0"</script><script src="mobile.js"></script><script src="ocr.js"></script>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <style>:root{color-scheme:light dark;--y:#ffcb05;--bg:light-dark(#fff,#15140f);--ink:light-dark(#161510,#f4f0e2);--mut:light-dark(#5d594c,#b5af9b);--pan:light-dark(#f6f4ec,#211f17);--line:light-dark(#d8d3c2,#3d3a2d);--red:light-dark(#c4161c,#ff7a72);--ok:light-dark(#0b6b57,#6fd6bd);--field:light-dark(#fff,#15140f)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -355,8 +355,8 @@ function calcSource(loc,s){
     if(o.fpOk){ o.zones=[]; o.texte='Non dangereuse'; o.dilu='-'; o.hors=`Le liquide reste au moins ${marge} °C sous son point d'éclair : pas de vapeurs en quantité dangereuse. À revoir en cas de chauffage, de surface chaude ou de pulvérisation.`; return o; }
   } else {
     const r=fuite(p,+s.pr||0,+s.S||0.25,T); W=r.W;
-    E('Régime de la fuite',`pression critique ${nf(r.pc/1e5,2)} bar abs`,r.sonique?'Sonique':'Subsonique');
-    E('Taux de dégagement Wg',`Cd 0,75, orifice ${nf(+s.S,3)} mm², ${nf(+s.pr,3)} bar`,`${sci(W)} kg/s`);
+    if(s.liq&&RHO_L[s.prod]){ W=fuiteLiq(s.prod,+s.pr||0,+s.S||0.25); E('Taux de dégagement Wg',`fuite de liquide, Cd × S × √(2 × ρ × Δp), ρ = ${RHO_L[s.prod]} kg/m³, ${nf(+s.S,3)} mm², ${nf(+s.pr,3)} bar`,`${sci(W)} kg/s`); }
+    else E('Régime de la fuite',`pression critique ${nf(r.pc/1e5,2)} bar abs`,r.sonique?'Sonique':'Subsonique'), E('Taux de dégagement Wg',`Cd 0,75, orifice ${nf(+s.S,3)} mm², ${nf(+s.pr,3)} bar`,`${sci(W)} kg/s`);
   }
   const x=dilution(loc,W,p,k); o.x=x; o.W=W;
   E('Caractéristique de dégagement Qc','Wg / (ρg × k × LIE)',`${sci(x.Qc)} m³/s`);
@@ -378,7 +378,7 @@ function calcSource(loc,s){
   if(s.type==='liquide'&&s.ferme) o.zones.unshift({z:0,d:0,ou:'Intérieur des récipients et des cuves'});
   if(!loc.ext&&loc.v.type==='n'&&loc.v.dispo==='b') o.alertes.push("En intérieur, la disponibilité d'une ventilation naturelle ne devrait pas être prise « bonne ».");
   if(!o.classe) o.alertes.push("TAI inférieure à 85 °C : aucune classe T ne couvre ce produit.");
-  return o;
+  return reglementaire(loc,s,o);
 }
 
 /* Exigences matériel pour une zone donnée d'un local, toutes sources confondues */
@@ -388,7 +388,7 @@ function exigences(zone,srcs){
   if(zone==='h'||zone==null) return null;
   const z=+zone, pou=z>=20, l=srcs.filter(o=>(o.fam==='pou')===pou&&o.zones.some(x=>x.z===z||x.z<z)), src=l.length?l:srcs.filter(o=>(o.fam==='pou')===pou);
   if(!src.length) return null;
-  const cat=CAT[z], epl=(pou?'D':'G')+'abc'[cat-1], grp=src.map(o=>o.grp).sort((a,b)=>RANG[b]-RANG[a])[0];
+  const cat=z===2&&src.some(o=>o.eqz1)?2:CAT[z], epl=(pou?'D':'G')+'abc'[cat-1], grp=src.map(o=>o.grp).sort((a,b)=>RANG[b]-RANG[a])[0];
   const e={z,pou,cat,epl,grp};
   if(pou){ e.tms=Math.min(...src.map(o=>o.tms)); e.ip=z===22&&grp!=='IIIC'?'IP5X':'IP6X';
     e.modes={1:['ia','ma','ta'],2:['ib','mb','pxb','tb'],3:['ic','mc','pzc','tc']}[cat]; e.marq=`II ${cat} D Ex ${e.modes[e.modes.length-1]} ${grp} T${e.tms}°C ${epl}`; }
@@ -507,10 +507,10 @@ function nf(x,d=2){ if(x==null||!isFinite(x)) return '-'; return (+x).toLocaleSt
 function sci(x){ if(!x) return '0'; if(x>=0.01) return nf(x,3); const e=Math.floor(Math.log10(x)); return nf(x/10**e,2)+' × 10'+String(e).replace(/-/,'⁻').replace(/\d/g,c=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[c]); }
 
 /* Points d'une même source : une position par chariot en charge, alignée sur la longueur */
-function positions(l,s){ const x=+s.x||0,y=+s.y||0; if(s.type!=='batterie'||s.usage==='stat') return [[x,y]];
+function positions(l,s){ const x=+s.x||0,y=+s.y||0; if(+s.nb>1&&PAS_NB[s.obj]) return rangee(l,s,x,y); if(s.type!=='batterie'||s.usage==='stat') return [[x,y]];
   const L=+l.L||1, n=Math.max(1,Math.min(+s.N||1,Math.floor((L-.8)/1.5)||1,8)), p=n>1?Math.min(2.1,(L-1.6)/(n-1)):0, x0=Math.min(Math.max(x-p*(n-1)/2,.8),Math.max(L-.8-p*(n-1),.8)); return Array.from({length:n},(_,i)=>[x0+i*p,y]); }
 /* Part du sol couverte par les zones, par échantillonnage */
-function couverture(l,rs){ if(rs.some(o=>o.zones.some(z=>z.d==null))) return 1; let n=0,t=0; for(let i=0;i<40;i++)for(let j=0;j<40;j++){ const x=(i+.5)/40*l.L,y=(j+.5)/40*l.l; t++; if(rs.some((o,k)=>o.zones.some(z=>z.d>0&&positions(l,l.src[k]).some(p=>Math.hypot(p[0]-x,p[1]-y)<=z.d)))) n++; } return n/t; }
+function couverture(l,rs){ if(rs.some(o=>o.zones.some(z=>z.d==null))) return 1; let n=0,t=0; for(let i=0;i<40;i++)for(let j=0;j<40;j++){ const x=(i+.5)/40*l.L,y=(j+.5)/40*l.l; t++; if(rs.some((o,k)=>o.zones.some(z=>z.d>0&&positions(l,l.src[k]).some(p=>dansZ(z,p[0]-x,p[1]-y))))) n++; } return n/t; }
 /* Réponse à la question « ce local doit-il être ATEX ? » */
 function decision(l,rs){ const z=rs.flatMap(o=>o.zones).filter(x=>x.d!==0), r=[], cv=couverture(l,rs), lieu=l.ext?"l'emplacement":'le local';
   const bt=rs.map((o,i)=>[o,l.src[i]]).filter(([o])=>o.bat);
@@ -519,6 +519,7 @@ function decision(l,rs){ const z=rs.flatMap(o=>o.zones).filter(x=>x.d!==0), r=[]
     if(o.attente) r.push(...o.alertes);
     else if(!o.total&&!l.ext) r.push(`Zone 1 limitée à ${nf(o.zones[0].d)} m autour des batteries, reste hors zone : INRS ED 6120, § 4.4.`);
     if(s.usage!=='stat'&&s.chargeur!=='fin'&&+s.In){ const P=(+s.n)*(+s.N)*(s.techno==='nicd'?1.6:2.4)*(+s.In)/1000; r.push(`Puissance de charge estimée à ${nf(P,0)} kW : ${P>50?'au-dessus':'au-dessous'} du seuil de déclaration de 50 kW (rubrique ICPE 2925-1, France).`); } }
+  r.push(...raisonsSite(l,rs));
   const n=x=>x.map(a=>a.z%10).sort()[0], pou=z.some(x=>x.z>=20);
   if(!z.length) return {n:'non',t:l.ext?"Non : pas de zone ATEX à cet emplacement":"Non : ce local n'a pas besoin d'être classé ATEX",r:[...r,...rs.map(o=>o.hors).filter(Boolean)].slice(0,4)};
   const w=[...z].sort((a,b)=>a.z%10-b.z%10)[0].z, tot=z.filter(x=>x.d==null).sort((a,b)=>a.z-b.z)[0];
@@ -534,10 +535,10 @@ const EXIG={
   gaz:{etanche:["Contrôle d'étanchéité périodique",'règles de l\'art'],van:['Vanne de coupure manuelle à l\'extérieur','règles de l\'art'],elec:['Électrovanne asservie à la détection de gaz','règles de l\'art'],evh:['Ventilations haute et basse libres','règles de l\'art']},
   poussiere:{asp:['Nettoyage par aspiration adaptée, sans soufflette','NF EN 60079-10-2'],cou:['Dépôts tenus sous 5 mm','NF EN 60079-14'],event:["Évents ou suppression d'explosion étudiés",'étude spécifique'],pal:['Paliers et bourrages surveillés','règles de l\'art']}
 };
-function exigLocal(l){ const o={}; for(const k of [...new Set(l.src.map(s=>s.type)),'tous']) for(const c in EXIG[k]){ if(c==='stat'||c==='asm'||c==='net'){ if(!l.src.some(s=>['cuve','machine'].includes(s.obj))&&!l.mq?.cuve&&!l.mq?.machine) continue; } o[k+'_'+c]=EXIG[k][c]; } return o; }
+function exigLocal(l){ const o={}; for(const k of [...(estSite(l)?[l.mod]:[]),...new Set(l.src.map(s=>s.type)),'tous']) for(const c in EXIG[k]){ if(c==='stat'||c==='asm'||c==='net'){ if(!l.src.some(s=>['cuve','machine'].includes(s.obj))&&!l.mq?.cuve&&!l.mq?.machine) continue; } o[k+'_'+c]=EXIG[k][c]; } return o; }
 
 /* Choix du matériel par emplacement : lignes [matériel, ATEX ?, antidéflagrant ?, marquage, à retenir] */
-function guide(zone,rs,l){
+function guideBase(zone,rs,l){
   const bat=l.src.some(s=>s.type==='batterie'&&s.techno!=='li');
   if(zone==='h') return [
     ['Luminaires','Non','Non','Standard',bat?"Sur les murs, pas au plafond, hors de la zone des batteries.":'Hors des distances du zonage. IP selon humidité et poussière.'],
@@ -612,6 +613,7 @@ function affiches(l,rs){
   if(bat){ a('W023',acces,'Électrolyte acide ou basique.'); for(const k of ['M013','M009','M026']) a(k,'Près des chargeurs',"Équipement porté pour l'appoint et le branchement : INRS ED 6120, § 4.3."); a('E011','Au-dessus du rince-œil',"Projection d'électrolyte."); }
   if(ty('liquide')){ a('W021',acces,'Stockage ou emploi de liquide inflammable : arrêté du 4 novembre 1993, article 11.'); a('M004','Au poste de travail','Projection. Adapter à la FDS, rubrique 8.'); a('M009','Au poste de travail','Contact avec le produit. Matière du gant selon la FDS.'); if(ob('transvasement')||ob('cuve')||ob('distributeur')||ob('futs')||l.src.some(s=>s.type==='liquide'&&s.deg!=='s')) a('M005','Au poste de transvasement','Évite la décharge électrostatique.'); a('E011','Au-dessus du rince-œil','Selon la FDS du produit.'); }
   if(ty('gaz')){ a('W021',acces,'Gaz inflammable.'); if(ob('bouteilles')||l.mod==='bout') a('W029',acces,'Bouteilles de gaz.'); a('VAN',"À l'extérieur, sur la vanne",'Repère la coupure pour les secours.'); }
+  affichesSite(l,a);
   if(ty('poussiere')) a('W001',acces,'Poussières combustibles : ajouter le texte « Pas de soufflette ».');
   a('F001',"Au-dessus de chaque extincteur",'Localise le moyen de lutte.'); a('URG',"Hors zone, près de l'accès",'Repère la coupure électrique.'); a('CSG','À l\'entrée, à lire avant d\'entrer','Reprend les consignes ci-dessous.');
   return r; }
@@ -622,7 +624,8 @@ function consignes(l,rs){ const c=[], ty=t=>l.src.some(s=>s.type===t), bat=l.src
   if(ty('liquide')) c.push('Refermer chaque récipient après usage. Garder au poste la quantité utile du jour seulement.','Relier les deux récipients à la terre avant de transvaser.','Fuite : arrêter les sources, ventiler, absorber, mettre les chiffons en bac métallique fermé.');
   if(ty('gaz')) c.push("Odeur de gaz ou alarme : ne toucher à aucun interrupteur, fermer la vanne extérieure, évacuer.");
   if(ty('poussiere')) c.push('Nettoyer avec un aspirateur adapté. Soufflette et balai interdits.','Consigner et dépoussiérer la machine avant toute intervention.');
-  c.push('En cas de feu ou d\'explosion : évacuer, fermer la porte, alerter les secours : 18 ou 112 en France.'); return c; }
+  c.push(...consignesSite(l));
+  c.push('En cas de feu ou d\'explosion : évacuer, fermer la porte, alerter les secours : 15 au Maroc, 18 ou 112 en France.'); return c; }
 
 /* Sources d'inflammation à analyser (NF EN 1127-1, guide Omega 36 § 2.4.1.2) : clé, nom, quoi regarder, parade */
 const IGN=[['elec','Matériel électrique','Éclairage, prises, chargeurs, moteurs, téléphones','Matériel adapté à la zone ou placé hors zone'],['stat','Électricité statique','Transvasement, bandes, rouleaux, vêtements, plastiques','Terre et liaisons, tenue et sol dissipateurs'],['flam','Flammes et points chauds','Soudage, meulage, cigarettes, chauffage','Permis de feu, interdiction affichée'],['surf','Surfaces chaudes','Moteurs, étuves, tuyauteries, projecteurs','Température sous la limite du produit'],['meca','Étincelles et frottements mécaniques','Ventilateurs, agitateurs, paliers, outils, chocs','Matériel non électrique conforme NF EN ISO 80079-36, entretien'],['chim','Réactions et auto-échauffement','Chiffons imprégnés, produits incompatibles, dépôts','Bacs fermés, séparation, nettoyage'],['clim','Foudre et soleil','Évents, bouteilles, stockage extérieur','Protection foudre, abri'],['aut','Courants vagabonds, ondes, ultrasons','Soudage à proximité, émetteurs, appareils de contrôle','Équipotentialité, distance']];
@@ -666,6 +669,7 @@ function depuisPhoto(j){
     if(type==='gaz'){ c.push('pression du gaz'); return {...o,prod,deg:'s',pr:s.obj==='bouteilles'?1.5:0.3,S:0.25,k:0.5,z:1}; }
     const ou=s.ouvert===true||s.obj==='cuve'||s.obj==='machine'||s.obj==='transvasement'||s.obj==='distributeur'; c.push('quantités');
     return {...o,prod,deg:ou?'p':'s',vol:{futs:200,bidons:20,cuve:11,machine:6}[s.obj]||5,ret:{futs:4,bidons:2,cuve:1.05,machine:0.6}[s.obj]||1,uev:0.3,k:0.5,ferme:s.obj!=='pompe',z:{cuve:1.2,machine:.8,transvasement:.8,distributeur:.8}[s.obj]||.2}; });
+  src.forEach(completeSite);
   const v={type:j.extraction==='a'?'a':'n',src:'debit',Qa:Math.max(1,Math.round(V)),ouv:2000,dispo:'m',f:3,u:0.5}; if(!ext) c.push("débit d'air (1 renouvellement par heure retenu)"); if(!src.length) c.push('sources de dégagement');
   const af={}, ig={}; for(const k of Array.isArray(j.affiches)?j.affiches:[]) if(Object.hasOwn(PANNEAUX,k)) af[k]='o';
   for(const q of liste(j.inflammation)) if(IGN.some(i=>i[0]===q.k)) ig[q.k]={e:'n',t:bref(q.t,140)};
@@ -720,11 +724,11 @@ const scenDe=(l,t)=>Object.keys(SCEN).filter(k=>SCEN[k][0]===t&&(l.ts||!TLOC[l.m
 const TYPE_DEF={batterie:{usage:'trac',techno:'pb',n:24,N:1,chargeur:'reg',In:30,Ifin:10,Crt:500,mode:'b'},liquide:{prod:'acetone',deg:'s',vol:5,ret:2,uev:.2,k:.5},gaz:{prod:'c3h8',deg:'s',pr:1.5,S:.25,k:.5},poussiere:{prod:'farine_ble',deg:'p',couche:'1',nett:'b',confine:true}};
 const prodDef=(l,t)=>PRODL[l.mod]?.[t]?.[0]||TYPE_DEF[t].prod;
 /* Change de type en gardant le nom et la position */
-function typeSource(l,s,t){ for(const k of ['p','k_','obj','dman','dilman','ferme','brouillard','rap']) delete s[k]; if(s.fi) s.fi={}; s.type=t; Object.assign(s,TYPE_DEF[t]); if(t!=='batterie') s.prod=prodDef(l,t); s.bv=BV; }
-function appliqueScen(l,s,k){ const [t,n,deg,obj,z,d]=SCEN[k]; if(s.type!==t) typeSource(l,s,t); delete s.dman; delete s.dilman; delete s.brouillard; Object.assign(s,{nom:n,deg,obj,z},d); if(t==='batterie') delete s.deg; return s; }
+function typeSource(l,s,t){ for(const k of ['p','k_','obj','dman','dilman','ferme','brouillard','rap']) delete s[k]; for(const k of CH_SITE) delete s[k]; if(s.fi) s.fi={}; s.type=t; Object.assign(s,TYPE_DEF[t]); if(t!=='batterie') s.prod=prodDef(l,t); s.bv=BV; }
+function appliqueScen(l,s,k){ const [t,n,deg,obj,z,d]=SCEN[k]; if(s.type!==t) typeSource(l,s,t); delete s.dman; delete s.dilman; delete s.brouillard; for(const c of CH_SITE) delete s[c]; Object.assign(s,{nom:n,deg,obj,z},d); if(t==='batterie') delete s.deg; return s; }
 /* Emplacement libre : le point du local le plus loin des autres objets */
 function placeLibre(l,pris,m=.9){ const L=Math.max(+l.L||1,1), W=Math.max(+l.l||1,1), mx=Math.min(m,L/2), my=Math.min(m,W/2), porte=[L-(L>3.2?1.3:.95),0]; let b=null; for(let i=0;i<=10;i++) for(let j=0;j<=8;j++){ const x=mx+i/10*(L-2*mx), y=my+j/8*(W-2*my), bord=Math.min(x-mx,L-mx-x,y-my,W-my-y), d=Math.min(9,...[...pris,porte].map(p=>Math.hypot(p[0]-x,p[1]-y)))-bord*.25; if(!b||d>b[0]+1e-9) b=[d,x,y]; } return [Math.round(b[1]*10)/10,Math.round(b[2]*10)/10]; }
-function nouvelleSource(l,k){ const s=appliqueScen(l,{type:'',fi:{}},k), [x,y]=placeLibre(l,l.src.flatMap(q=>positions(l,q))); const n=l.src.filter(q=>q.nom===s.nom||q.nom.startsWith(s.nom+' ')).length; if(n) s.nom+=' '+(n+1); return Object.assign(s,{x,y}); }
+function nouvelleSource(l,k){ const s=appliqueScen(l,{type:'',fi:{}},k), [x,y]=placeSite(l,s.obj,l.src.filter(q=>q.obj===s.obj).length)||placeLibre(l,l.src.flatMap(q=>positions(l,q))); const n=l.src.filter(q=>q.nom===s.nom||q.nom.startsWith(s.nom+' ')).length; if(n) s.nom+=' '+(n+1); return Object.assign(s,{x,y}); }
 /* Objet dessiné quand l'auteur ne choisit pas : jamais une machine que le local n'a pas */
 const objAuto=(l,s)=>s.obj||{batterie:s.usage==='stat'?'racks':'chariot',liquide:s.deg==='s'?'bidons':'transvasement',gaz:l.mod==='bout'?'bouteilles':'vanne',poussiere:l.mod==='pou'||l.mod==='mach'?'vis':'sacs'}[s.type];
 /* Machines et équipements : [nom, situation proposée, locaux] */
@@ -735,13 +739,132 @@ const MACHS={cuve:['Cuve ou mélangeur avec agitateur','cuve',['colle','peint']]
 const STOCK=['palettier','etagere','futs','ibc','armoire','bidons','sacs','bouteilles'];
 /* Études sans liste de machines : le décor dessiné jusque-là */
 const mqDe=l=>l.mq||(!l.ext&&l.src.some(s=>s.type==='liquide')&&+l.L>4.5?{etagere:1,...(l.mod==='chim'?{futs:1}:{})}:{});
-const srcAvec=(l,k)=>l.src.filter(s=>objAuto(l,s)===k).length;
+const srcAvec=(l,k)=>l.src.reduce((n,s)=>n+(objAuto(l,s)===k?PAS_NB[k]?Math.max(1,Math.min(6,Math.round(+s.nb)||1)):1:0),0);
 /* Machines à dessiner en plus de celles des sources, avec leur place */
 function machinesLibres(l){ const M=mqDe(l), pris=l.src.flatMap(s=>positions(l,s)), R=[], L=+l.L||1, W=+l.l||1; const f=(k,x,y)=>{ R.push([k,x,y]); pris.push([x,y]); };
-  for(const k of Object.keys(MACHS)) for(let i=srcAvec(l,k);i<Math.min(+M[k]||0,6);i++){ if(k==='etagere'&&!R.some(r=>r[0]===k)&&!l.ext) f(k,Math.min(1.7,L*.25),.42); else if(k==='futs'&&!l.mq) f(k,L-1.3,W-1.6); else f(k,...placeLibre(l,pris,['machine','vis','palettier'].includes(k)?1.6:1)); } return R; }
+  for(const k of Object.keys(MACHS)) for(let i=srcAvec(l,k);i<Math.min(+M[k]||0,6);i++){ const q=placeSite(l,k,i-srcAvec(l,k)); if(q) f(k,...q); else if(k==='etagere'&&!R.some(r=>r[0]===k)&&!l.ext) f(k,Math.min(1.7,L*.25),.42); else if(k==='futs'&&!l.mq) f(k,L-1.3,W-1.6); else f(k,...placeLibre(l,pris,['machine','vis','palettier','palbout'].includes(k)?1.6:1)); } return R; }
 const listeMachines=l=>Object.keys(MACHS).map(k=>[k,Math.max(+mqDe(l)[k]||0,srcAvec(l,k))]).filter(x=>x[1]);
 /* Débits d'air calculés pour les sources du local */
 function debitsMin(l,rs){ const bat=Math.max(0,...rs.filter(o=>o.bat).map(o=>o.bat.Qreq)), gaz=rs.reduce((a,o)=>a+(o.fam==='gaz'&&!o.bat&&o.x&&o.zones.length?o.x.Qmin:0),0); return {bat,gaz,q:Math.max(bat,gaz)}; }
+/* Centres emplisseurs de GPL et stations-service : listes de choix, zones fixées par une règle, exigences, matériel, consignes.
+   Lu par le ministère marocain (mem.gov.ma) : règlement général de sécurité approuvé par l'arrêté n° 1263-91 du 1er avril 1993. */
+const REF_MA='Règlement marocain GPL (arrêté n° 1263-91 du 1er avril 1993)';
+const SITES={gplh:1,gpls:1,stat:1}, estSite=l=>Object.hasOwn(SITES,l?.mod||''), estGPL=l=>l?.mod==='gplh'||l?.mod==='gpls';
+Object.assign(TLOC,{gplh:['gaz'],gpls:['gaz'],stat:['liquide','gaz']});
+Object.assign(PRODL,{gplh:{gaz:['c4h10','c3h8']},gpls:{gaz:['c3h8','c4h10']},stat:{liquide:['essence','gazole'],gaz:['c3h8','c4h10']}});
+Object.assign(SCEN,{
+  gcar:['gaz',"Postes d'emplissage du carrousel",'p','carrousel',1.1,{pr:10,S:.25,liq:true,zreg:'ma_empl',nt:24,dep:200},['gplh']],
+  gbasc:['gaz',"Bascule d'emplissage manuelle (35 kg)",'p','bascule',1.5,{pr:10,S:.25,liq:true,zreg:'ma_empl',dep:200},['gplh']],
+  gvid:['gaz','Vidange ou dégazage de bouteilles fuyardes','p','bascule',1,{pr:4,S:.25,liq:true,zreg:'ma_empl',dep:200},['gplh']],
+  gfuy:['gaz',"Contrôle d'étanchéité, bouteille qui fuit",'p','convoyeur',.8,{pr:7.5,S:.1},['gplh']],
+  gconv:['gaz','Choc ou chute de bouteille sur le convoyeur','s','convoyeur',.6,{pr:7.5,S:1,liq:true},['gplh']],
+  gjoint:['gaz','Joint tournant ou flexible du carrousel','s','vanne',1.2,{pr:10,S:.25,liq:true},['gplh']],
+  gstk:['gaz','Stock de bouteilles pleines','s','palbout',.8,{pr:7.5,S:.1},['gplh','gpls']],
+  gcig:['gaz','Réservoir (cigare) : brides, vannes et purge','s','cigare',2.8,{pr:7.5,S:.25,liq:true,zreg:'ma_res',cap:100,dep:200,nb:1},['gpls']],
+  gsoup:['gaz','Soupape de sécurité du réservoir','s','cigare',4.8,{pr:12,S:5,zreg:'ma_soup',cap:100,dep:200},['gpls']],
+  gcam:['gaz','Déchargement ou chargement de camion-citerne','p','camiongpl',1,{pr:10,S:.25,liq:true,zreg:'ma_char',dep:200},['gpls']],
+  gpom:['gaz','Pompe ou compresseur de GPL','s','pompegpl',.5,{pr:12,S:1,liq:true,zreg:'ma_pomp'},['gpls','gplh']],
+  sdis:['liquide','Distributeur de carburant, plein du véhicule','p','volucompteur',.9,{vol:5,ret:.5,uev:.5,zreg:'st_dist',nb:1},['stat']],
+  sven:['liquide','Évent de cuve enterrée','p','events',4,{vol:.5,ret:.5,uev:.5,zreg:'st_ven'},['stat']],
+  sdep:['liquide','Dépotage du camion-citerne','p','camion',.5,{vol:2.5,ret:1,uev:.5,zreg:'st_dep'},['stat']],
+  sreg:['liquide',"Regard de cuve (trou d'homme) ou de remplissage",'p','regard',.1,{vol:.5,ret:.5,uev:.2,zreg:'st_reg'},['stat']],
+  ssep:['liquide',"Séparateur d'hydrocarbures",'s','regard',.1,{vol:5,ret:1,uev:.2,zreg:'st_sep'},['stat']],
+  snap:['liquide','Débordement, nappe de carburant au sol','s','nappe',.1,{vol:5,ret:1,uev:.5},['stat']],
+  sgpl:['gaz','Distributeur de GPL carburant','p','distgpl',.9,{pr:10,S:.25,liq:true,zreg:'st_gpl'},['stat']],
+  sgre:['gaz','Raccord de remplissage de la cuve GPL','p','regard',.5,{pr:10,S:.25,liq:true,zreg:'st_gre'},['stat']]});
+Object.assign(MACHS,{
+  carrousel:["Carrousel d'emplissage (12 kg, 3 kg)",'gcar',['gplh']],convoyeur:['Convoyeur à chaîne fixé au sol','gconv',['gplh']],bascule:["Bascule d'emplissage manuelle (35 kg)",'gbasc',['gplh']],palbout:['Palettes de bouteilles','gstk',['gplh','gpls']],
+  cigare:['Réservoir cylindrique (cigare)','gcig',['gpls']],camiongpl:['Poste de camion-citerne GPL','gcam',['gpls']],pompegpl:['Pompe ou compresseur de GPL','gpom',['gpls','gplh']],
+  volucompteur:['Distributeur de carburant','sdis',['stat']],distgpl:['Distributeur de GPL','sgpl',['stat']],camion:['Aire de dépotage, camion-citerne','sdep',['stat']],events:['Évents de cuves','sven',['stat']],regard:["Regard de cuve ou de remplissage",'sreg',['stat']]});
+/* Champs propres à ces sources : retirés quand la situation change */
+const CH_SITE=['zreg','liq','cap','dep','nt','recup','nb'];
+
+/* Dimensions des objets, partagées par le calcul et la vue 3D */
+const rayCar=n=>Math.max(1.1,(+n||24)*.55/(2*Math.PI)+.15);
+const dimCig=v=>{ const V=Math.min(Math.max(+v||100,5),500), D=.68*Math.cbrt(V); return {D,L:V/(Math.PI*D*D/4)+D/3}; };
+/* Emprise de l'objet : la distance d'une règle se compte depuis ses postes ou ses parois */
+function emprise(s){ if(s.zreg==='ma_empl'&&s.obj==='carrousel') return {ray:rayCar(s.nt)}; if(s.zreg==='ma_res'){ const {D,L}=dimCig(s.cap); return {ray:D/2,seg:Math.max(0,L/2-D/2)}; } if(s.zreg==='st_dist') return {ray:.26,seg:.32}; return {}; }
+const dansZ=(z,dx,dy)=>Math.hypot(Math.max(0,Math.abs(dx)-(z.seg||0)),dy)<=z.d+(z.ray||0);
+/* Haut de la zone au-dessus du sol : h au-dessus de la source, hs au-dessus du sol */
+const hautZ=(z,y)=>z.hs??(z.h!=null?y+z.h:null);
+
+/* Étendues écrites dans une règle. d = distance horizontale. max : la plus sévère de la règle et du calcul est gardée */
+const petit=s=>vide(s.dep)?false:+s.dep<=70, gros=s=>+s.cap>=200;
+const ZREG={
+  ma_empl:{t:'Emplissage de bouteilles, règlement marocain',ref:REF_MA+', article 17',ma:1,max:1,f:s=>[{z:1,d:10,h:6,ou:"Autour de chaque poste d'emplissage, sur 6 m de haut"},...(petit(s)?[]:[{z:2,d:15,h:7.5,ou:"Jusqu'à 15 m des postes, sur 7,5 m de haut"}])]},
+  ma_char:{t:'Chargement ou déchargement de citerne, règlement marocain',ref:REF_MA+', article 17',ma:1,max:1,f:s=>[{z:1,d:10,h:10,ou:'Autour du flexible ou du bras, sur 10 m de haut'},...(petit(s)?[]:[{z:2,d:15,h:7.5,ou:"Jusqu'à 15 m du flexible, sur 7,5 m de haut"}])]},
+  ma_res:{t:'Parois de réservoir, règlement marocain',ref:REF_MA+', article 17 b',ma:1,max:1,f:s=>{ const d=gros(s)?7.5:5; return [{z:2,d,h:d+dimCig(s.cap).D/2,ou:'Autour des parois du réservoir, et dans la cuvette de rétention'}]; }},
+  ma_soup:{t:'Soupape de réservoir, règlement marocain',ref:REF_MA+', article 17',ma:1,max:1,f:s=>gros(s)?[{z:1,d:15,ou:'Autour de la sortie de la soupape'},{z:2,d:25,hs:.6,ou:"Au ras du sol, jusqu'à 25 m"}]:[{z:1,d:5,ou:'Autour de la sortie de la soupape'},{z:2,d:petit(s)?7.5:15,h:7.5,ou:'Au-delà de la zone 1, jusqu\'au sol'}]},
+  ma_pomp:{t:'Pompe ou compresseur de GPL, règlement marocain',ref:REF_MA+', article 17 b',ma:1,max:1,f:()=>[{z:2,d:3,ou:'Autour de la pompe ou du compresseur'}]},
+  st_dist:{t:'Distributeur de carburant',ref:'TRBS 3151 / TRGS 751 (Allemagne), 4.1.10.2',f:s=>[{z:1,d:0,ou:'Intérieur du corps du distributeur'},{z:2,d:.2,hs:1.6,ou:'Autour du corps du distributeur, jusqu\'au sol'}],plus:s=>!s.recup,
+    note:s=>s.recup?null:"Sans récupération des vapeurs au pistolet, les vapeurs du réservoir sortent près du véhicule : la zone calculée autour du pistolet est gardée en plus de la règle."},
+  st_ven:{t:'Évent de cuve enterrée',ref:s=>s.recup?'TRBS 3151 / TRGS 751 (Allemagne), 4.1.10.3':'Projet de règlement indien PNGRB (2016), valeur prudente',f:s=>s.recup?[{z:1,d:.5,h:.5,ou:"Autour de la sortie de l'évent"}]:[{z:1,d:3,ou:"Autour de la sortie de l'évent"}],
+    note:s=>s.recup?null:"Sans récupération des vapeurs au dépotage, les sources vont de 0,5 à 3 m autour de l'évent. La plus sévère est retenue."},
+  st_dep:{t:'Dépotage de camion-citerne',ref:'Guide APEA / Energy Institute (projet 2010)',f:()=>[{z:1,d:1,hs:1,ou:'Autour des raccords et le long du flexible'},{z:2,d:4,hs:1,ou:'Autour des raccords, sur 1 m de haut'}],note:()=>'Zone temporaire : elle existe pendant le dépotage. Aucun véhicule ni passage du public à cet endroit pendant l\'opération.'},
+  st_reg:{t:'Regard de cuve ou de remplissage',ref:'TRBS 3151 / TRGS 751, 4.1.10.5 ; guide APEA / Energy Institute',f:()=>[{z:0,d:0,ou:'Intérieur du regard, quand il contient un raccord de remplissage'},{z:2,d:2,hs:.8,ou:'Autour du regard ouvert, sur 0,8 m de haut'}]},
+  st_sep:{t:"Séparateur d'hydrocarbures",ref:'Guide APEA / Energy Institute (projet 2010)',f:()=>[{z:1,d:0,ou:'Intérieur du séparateur'},{z:2,d:2,hs:1,ou:'Autour des tampons non étanches'}]},
+  st_gpl:{t:'Distributeur de GPL carburant',ref:'TRBS 3151 / TRGS 751, 4.1.10.4 ; projet de règlement indien PNGRB (2016)',f:()=>[{z:1,d:1,ou:'Dans le distributeur et autour du raccord'},{z:2,d:6,hs:.46,ou:"Au ras du sol, jusqu'à 6 m"}]},
+  st_gre:{t:'Raccord de remplissage de la cuve GPL',ref:'Projet de règlement indien PNGRB (2016)',f:()=>[{z:1,d:1,ou:'Autour du raccord'},{z:2,d:4.5,ou:'Au-delà de la zone 1'}]}};
+const ZR_DE={gplh:['ma_empl','ma_pomp'],gpls:['ma_res','ma_soup','ma_char','ma_pomp'],stat:['st_dist','st_ven','st_dep','st_reg','st_sep','st_gpl','st_gre']};
+const refZ=(R,s)=>typeof R.ref==='function'?R.ref(s):R.ref;
+/* Remplace ou complète les zones calculées par celles de la règle */
+function reglementaire(loc,s,o){ const R=ZREG[s.zreg]; if(R?.ma) o.eqz1=true; if(!R||s.dman) return o;
+  const e=emprise(s), Z=R.f(s).map(z=>z.d?{...z,...e}:z), ref=refZ(R,s), dit=Z.filter(z=>z.d).map(z=>`zone ${z.z} : ${nf(z.d,2)} m`).join(', ');
+  o.regle=ref; o.etapes.push(['Étendue fixée par une règle',ref,dit.replace(/^z/,'Z')]);
+  if(!R.ma) o.alertes.push("Aucun texte marocain trouvé pour cette zone. L'étendue vient d'une règle étrangère : à faire valider avant de figer le zonage.");
+  const n=R.note?.(s); if(n) o.alertes.push(n);
+  if(o.total){ o.alertes.push(`La règle seule donnerait : ${dit}. La ventilation est insuffisante, tout le local reste classé.`); return o; }
+  const C=R.max||R.plus?.(s)?o.zones.filter(c=>!Z.some(r=>r.z%10<=c.z%10&&r.d>=c.d)):[];
+  if(C.length) for(let i=Z.length-1;i>=0;i--) if(Z[i].d&&C.some(c=>c.z%10<=Z[i].z%10&&c.d>=Z[i].d+(Z[i].ray||0)+(Z[i].seg||0))) Z.splice(i,1);
+  for(const c of C){ const i=Z.findIndex(r=>r.z===c.z&&r.d); if(i>=0) Z[i]=c; else Z.push(c); }
+  o.zones=Z.sort((a,b)=>a.z-b.z||a.d-b.d); o.texte=o.zones.map(z=>'Zone '+z.z).filter((x,i,T)=>T.indexOf(x)===i).join(' + '); delete o.hors; return o; }
+/* Dépassement de la plus grande zone hors du dessin, en mètres */
+function debordeZ(l,rs){ let m=0; rs.forEach((o,i)=>{ if(!o.regle) return; for(const [x,y] of positions(l,l.src[i])) for(const z of o.zones) if(z.d){ const r=z.d+(z.ray||0), a=r+(z.seg||0); m=Math.max(m,a-x,a-(l.L-x),r-y,r-(l.l-y)); } }); return m; }
+function raisonsSite(l,rs){ const R=[...new Set(rs.map(o=>o.regle).filter(Boolean))]; if(!R.length) return []; const m=debordeZ(l,rs), r=['Étendue des zones : '+R.join(' ; ')+'.']; if(m>.5) r.push(`Une zone dépasse la limite dessinée de ${nf(Math.ceil(m),0)} m : classer aussi les abords (voie, quai, bureaux).`); if(l.mod==='gplh'&&!l.ext) r.push("Le règlement marocain (article 14) n'admet l'emplissage que dans un local ouvert : parois pleines sur 60 % du pourtour au plus."); return r; }
+
+/* Appareils identiques décrits par une seule source (nb) : cigares côte à côte, distributeurs sur deux files */
+const PAS_NB={cigare:1,volucompteur:1,distgpl:1,regard:1,bascule:1};
+const ecartCig=v=>+v<=70?2:+v<=200?2.5:dimCig(v).D;
+function rangee(l,s,x,y){ const n=Math.max(1,Math.min(6,Math.round(+s.nb)||1)); return Array.from({length:n},(_,i)=>s.obj==='cigare'?[x,y+i*(dimCig(s.cap).D+ecartCig(s.cap))]:s.obj==='regard'||s.obj==='bascule'?[x+i*1.9,y]:[x+(i%2)*6,y+Math.floor(i/2)*5]); }
+
+/* Fuite en phase liquide : W = Cd × S × racine(2 × ρ × Δp), tout le liquide compté comme vaporisé */
+const RHO_L={c3h8:500,c4h10:578};
+const fuiteLiq=(prod,prel,S,Cd=.75)=>Cd*S*1e-6*Math.sqrt(2*RHO_L[prod]*Math.max(prel,0)*1e5);
+
+/* Position des grands objets : le convoyeur longe le carrousel, les cigares sont rangés côte à côte */
+function placeSite(l,k,i){ if(!estSite(l)) return null; const L=+l.L||1, W=+l.l||1, r=x=>Math.round(x*10)/10, car=l.src.find(s=>s.obj==='carrousel'), cig=l.src.find(s=>s.obj==='cigare'), m=(x,a,b)=>r(Math.min(Math.max(x,Math.min(a,b/2)),Math.max(b-a,b/2)));
+  if(k==='convoyeur') return i?null:[r(L/2),m(car?+car.y+rayCar(car.nt)+.42:W*.62,.8,W)];
+  if(k==='carrousel') return [r(L*(i%2?.78:.5)),m(W*.42,3,W)];
+  if(k==='cigare'){ const {D}=dimCig(cig?.cap); return cig?[r(+cig.x),m(+cig.y+(D+ecartCig(cig.cap))*(Math.max(1,+cig.nb||1)+i),D/2+1,W)]:[r(L*.3),m(D/2+3+(D+2.5)*i,D/2+1,W)]; }
+  if(k==='camiongpl'||k==='camion') return [m(L*.74,5,L),m(W-2.2-i*4,2,W)];
+  if(k==='volucompteur'||k==='distgpl'){ const n=l.src.filter(s=>['volucompteur','distgpl'].includes(s.obj)).length+i, P=[[.38,.42],[.62,.42],[.38,.72],[.62,.72]]; const p=k==='distgpl'?[.84,.42]:P[n%4]; return [r(L*p[0]),r(W*p[1])]; }
+  if(k==='events') return [r(L-1),1]; if(k==='regard') return [r(L*.12+i*1.6),r(W*.85)]; return null; }
+
+/* Lecture de photo : un objet de ces sites reçoit les valeurs de sa situation usuelle */
+const PHO_SITE={carrousel:'gcar',convoyeur:'gconv',cigare:'gcig',volucompteur:'sdis'};
+Object.assign(OBJ_T,{carrousel:'gaz',convoyeur:'gaz',cigare:'gaz',volucompteur:'liquide'});
+function completeSite(s){ const k=PHO_SITE[s.obj]; if(k) Object.assign(s,SCEN[k][5],{deg:SCEN[k][2],z:SCEN[k][4]}); }
+
+/* Exigences à contrôler sur place */
+Object.assign(EXIG,{
+  gplh:{ouv:["Hall ouvert : parois pleines sur 60 % du pourtour au plus, ouvertures sur deux côtés au moins",'règlement marocain, art. 14'],toit:["Toiture légère, pas d'étage, ni cave ni local sous le plancher",'règlement marocain, art. 36'],lie:["Moins de 30 % de la LIE à 2 m des points d'émission, mesure faite",'règlement marocain, art. 37'],conv:['Châssis, chaîne et rails du convoyeur reliés à la terre à chaque tronçon','INRS ED 6354, 3.1.4.2 : moins de 10⁶ Ω'],car:["Carrousel relié à la terre malgré la rotation (balai ou joint tournant conducteur), pinces et têtes comprises",'INRS ED 6354, 3.1.4.2'],terre:['Prise de terre mesurée à 5 Ω au plus','règlement marocain, art. 51'],plas:['Aucune pièce en plastique isolant au contact des bouteilles (chaîne, guides, palettes)','INRS ED 6354'],sol:['Sol et chaussures dissipateurs, vêtements antistatiques','INRS ED 6354'],eta:["Étanchéité contrôlée avant et après capsulage, bouteilles fuyardes récupérées",'règlement marocain, art. 45'],stk:["Stock de la chaîne limité à 50 m³ ; autre stock à 10 m au moins",'règlement marocain, art. 45'],d30:["30 m entre les réservoirs et les postes d'emplissage",'règlement marocain, art. 26'],eau:["Pulvérisation d'eau au-dessus des postes, rideau d'eau vers le stock",'règlement marocain, art. 58 et 59'],ext:['Extincteurs à poudre de 10 kg : un par 100 m², deux au moins','règlement marocain, art. 60'],det:['Détection de gaz au ras du sol, avec arrêt de la chaîne et des pompes',"règles de l'art"],exd:['Matériel antidéflagrant en zone 1 et aussi en zone 2','règlement marocain, art. 47 et 48'],org:['Installation électrique vérifiée deux fois par an par un organisme agréé','règlement marocain, art. 50'],mot:['Aucun chariot ou véhicule à moteur à essence ou à gaz dans les zones','règlement marocain, art. 52 et 76']},
+  gpls:{d30:["30 m entre les réservoirs et les postes d'emplissage, 15 m vers les bouteilles et le poste camion",'règlement marocain, art. 26'],esp:['Écart entre cigares : 2 m (jusqu\'à 70 m³), 2,5 m (70 à 200 m³), un diamètre au-delà ; deux rangées au plus','règlement marocain, art. 43'],cuv:['Cuvette de 20 % de la capacité totale au moins, murs de 1 m au plus','règlement marocain, art. 41 et 42'],clo:['Clôture de 2,50 m, à 10 m au moins des zones','règlement marocain, art. 29'],cit:["Camion relié à la terre avant d'ouvrir les vannes",'règlement marocain, art. 34 et 79'],flex:['Flexibles éprouvés chaque année, remplacés tous les 5 ans, avec arrêt en cas de rupture','règlement marocain, art. 34'],prep:["Déchargement surveillé du début à la fin par un préposé",'règlement marocain, art. 78'],terre:['Réservoirs, tuyauteries et charpentes à la terre, 5 Ω au plus','règlement marocain, art. 51'],fou:['Protection contre la foudre','règlement marocain, art. 51'],eau:["Refroidissement des réservoirs et réserve d'eau de 3 heures",'règlement marocain, art. 54 et 56'],exd:['Matériel antidéflagrant en zone 1 et aussi en zone 2','règlement marocain, art. 47 et 48'],org:['Installation électrique vérifiée deux fois par an par un organisme agréé','règlement marocain, art. 50'],vit:['Vitesse limitée à 10 km/h, stationnement interdit au poste','règlement marocain, art. 76']},
+  stat:{cit:['Camion-citerne relié à la terre avant le dépotage','arrêté français du 15 avril 2010, 4.9.4'],vap:['Récupération des vapeurs branchée au dépotage','arrêté français du 15 avril 2010, 4.9.4'],terre:['Masses reliées entre elles (moins de 1 Ω) et à la terre (moins de 10 Ω)','arrêté français du 15 avril 2010, 2.8'],ur:["Arrêt d'urgence accessible, essayé une fois par an",'arrêté français du 15 avril 2010, 2.7'],evt:['Évents à l\'air libre, à 4 m au moins des distributeurs','arrêté français du 15 avril 2010, 2.1'],cass:['Raccord cassant et flexible en bon état sur chaque pistolet','arrêté français du 15 avril 2010'],mot:['Affichage : moteur arrêté, téléphone éteint, défense de fumer','arrêté français du 15 avril 2010, 4.5'],abs:["100 L d'absorbant au moins, extincteur 233 B par îlot",'arrêté français du 15 avril 2010, 4.2'],aire:['Aire de dépotage de 3 × 4 m au moins, étanche, dégagée','arrêté français du 15 avril 2010'],reg:['Regards fermés et étanches hors dépotage',"règles de l'art"],bou:['Bouteilles de gaz en vente à 6 m au moins des distributeurs','arrêté français du 15 avril 2010, 2.1']}});
+
+/* Matériel propre au site, ajouté au guide de la zone */
+function guide(zone,rs,l){ const G=guideBase(zone,rs,l); if(!estSite(l)) return G;
+  const e=exigences(zone,rs); if(zone==='h'||!e||e.pou) return G; const m=x=>`II ${e.cat} G Ex ${x} ${e.grp} ${e.classe} ${e.epl}`, d1=e.cat===3?'ec':'db';
+  if(e.cat===1) return G;
+  if(l.mod==='gplh') G.push(['Motoréducteurs du convoyeur et du carrousel','Oui',e.cat===3?'Non':'Oui',m(d1),"Réducteur conforme NF EN ISO 80079-36. Avec variateur : sondes thermiques, variateur hors zone."],['Pesage électronique des postes','Oui','Non',m('ib'),'Sécurité intrinsèque (ia ou ib), barrière hors zone.'],['Convoyeur, chaînes et rails','Partie mécanique','-','Ex h, NF EN ISO 80079-36','Continuité de terre à chaque tronçon. Paliers et guides sans frottement métal contre métal.'],['Chariot élévateur','Oui','-',`II ${e.cat} G`,"Chariot protégé pour la zone. Pas de moteur à essence ou à gaz."]);
+  if(l.mod==='gpls') G.push(['Pompe et compresseur de GPL','Oui',e.cat===3?'Non':'Oui',m(d1),'Garniture surveillée. Partie mécanique conforme NF EN ISO 80079-36.'],['Contrôle de terre du camion','Oui','-',m('ia'),"Boîtier avec pince, qui interdit le transfert tant que la terre n'est pas bonne."],['Jauges, sondes de niveau','Oui','Non',m('ia'),'Sécurité intrinsèque, parafoudre à l\'entrée du bâtiment.']);
+  if(l.mod==='stat') G.push(['Distributeur complet','Oui','-',`II 2 G, groupe ${e.grp}, ${e.classe}`,'Ensemble certifié NF EN 13617-1 (GPL : NF EN 14678-1). Ne pas le modifier.'],['Pompe immergée et jauge de cuve','Oui','-','II 1 G ou II 1/2 G','À l\'intérieur de la cuve : zone 0.'],['Contrôle de terre du camion','Oui','-',m('ia'),'Terre vérifiée avant de brancher le flexible.']);
+  if(z2ma(zone,rs)) G.push(['Règle marocaine, zone 2','Oui','Oui','Même matériel qu\'en zone 1',"Règlement de 1993, articles 47 et 48 : matériel antidéflagrant, en zone 2 comme en zone 1. Un autre mode de protection est à faire accepter par l'organisme agréé."]);
+  return G; }
+const z2ma=(z,rs)=>+z===2&&rs.some(o=>o.eqz1);
+
+function affichesSite(l,a){ if(!estSite(l)) return; if(estGPL(l)) a('W029',"À l'accès de l'emplacement",'Bouteilles et réservoirs sous pression.'); if(l.mod!=='gplh') a('M005','Au poste de camion-citerne','Relier le camion à la terre avant de brancher.'); if(l.mod==='gplh') a('M009','Aux postes d\'emplissage','Brûlure par le froid du gaz liquéfié.'); }
+function consignesSite(l){ return {gplh:['Arrêter le carrousel, les pompes et le convoyeur à la première alarme de gaz.','Sortir tout de suite de la chaîne une bouteille qui fuit, vers le poste de vidange.','Ne pas traîner ni jeter les bouteilles. Chaussures antistatiques obligatoires.'],gpls:['Caler le camion, couper le moteur, brancher la terre, puis seulement le flexible.','Rester au poste pendant tout le transfert. Débrancher la terre en dernier.'],stat:['Dépotage : baliser l\'aire, brancher la terre, puis la récupération des vapeurs, puis le flexible.','Clients : moteur arrêté, téléphone rangé, défense de fumer.','Carburant au sol : arrêter la distribution, couvrir d\'absorbant, écarter les véhicules sans démarrer.']}[l.mod]||[]; }
+function mesuresSite(l){ return {gplh:["Garder le hall ouvert et les points bas bouchés : le butane et le propane coulent au sol. Aucun caniveau ni fosse non ventilés à moins de 15 m des postes.","Relier à la terre chaque tronçon du convoyeur, le carrousel, les rails et les bascules. Mesurer la continuité une fois par an et après chaque réglage de chaîne.","Asservir l'arrêt des pompes et de la chaîne à la détection de gaz et aux arrêts d'urgence."],gpls:["Respecter les distances et la cuvette du règlement marocain, tenir l'arrosage des réservoirs prêt à servir.","Interdire le transfert tant que la terre du camion n'est pas contrôlée."],stat:["Tenir les regards fermés et étanches, vider le séparateur après chaque déversement.","Faire contrôler chaque année les flexibles, les raccords cassants, la terre et l'arrêt d'urgence."]}[l.mod]||[]; }
 /* Catalogue du matériel (lib/catalogue.js) : recherche, conversion et contrôle. Sans catalogue chargé, tout reste vide. */
 const K_=()=>self.KAT||{docs:{},mat:[],el:[],ch:[],cg:{},bl:[],bt:[],lu:''};
 const katM=x=>{ const [t,d,r,nom,pl,c,note,Q]=x, D=K_().docs[d]; return {id:d+'|'+r,t,f:D[0],r,nom,pl,c:c||{},note:note||'',Q,src:`${D[1]}, ${D[2]}`,url:D[3]}; };
@@ -1099,6 +1222,38 @@ addEventListener('change',ev=>{ const t=ev.target, d=t.dataset; if(!d) return;
   else if(d.mq||d.mqn){ const l=L_(), M=l.mq={...mqDe(l)}, k=d.mq||d.mqn; if(d.mq) t.checked?M[k]=1:delete M[k]; else M[k]=+t.value; touche(); rendre(); }
   else if(t.id==='addsrc'&&t.value){ const l=L_(), au=t.value==='*'; l.src.push(nouvelleSource(l,au?typesDe(l).flatMap(k=>scenDe(l,k))[0]||'bidon':t.value)); if(au) l.src[l.src.length-1].nom=''; touche(); t.blur(); rendre(); $('src-'+(l.src.length-1))?.scrollIntoView({behavior:'smooth'}); etat('Source ajoutée.'); } });
 
+/* Centres emplisseurs et stations-service : modèles de départ, champs et explications */
+Object.assign(MODELES,{
+  gplh:["Centre emplisseur de gaz : hall d'emplissage",()=>({nom:"Hall d'emplissage GPL",L:26,l:16,h:7,T:35,ext:true,v:V({type:'n',u:0.3,dispo:'a',f:2}),src:[appliqueScen({mod:'gplh',src:[]},{type:'',fi:{},x:13,y:6.5},'gcar')],mq:{convoyeur:1,palbout:2},eq:[eq('Motoréducteur du convoyeur',1),eq('Coffret de commande du carrousel',1),eq('Luminaire',1),eq('Détecteur gaz',1)]})],
+  gpls:['Centre emplisseur de gaz : cigares et dépotage',()=>({nom:'Stockage GPL en cigares',L:40,l:26,h:9,T:35,ext:true,v:V({type:'n',u:0.5,dispo:'b',f:1}),src:[appliqueScen({mod:'gpls',src:[]},{type:'',fi:{},x:12,y:6},'gcig')].map(s=>({...s,nb:2})),mq:{camiongpl:1},eq:[eq('Pompe GPL',2),eq('Jauge de niveau',2),eq('Éclairage','h')]})],
+  stat:['Station-service : piste et dépotage',()=>({nom:'Station-service',L:24,l:16,h:5.5,T:35,ext:true,v:V({type:'n',u:0.5,dispo:'b',f:1}),src:[appliqueScen({mod:'stat',src:[]},{type:'',fi:{},x:9.1,y:6.7},'sdis')].map(s=>({...s,nb:2})),mq:{events:1,regard:1},eq:[eq('Distributeur de carburant',2),eq('Luminaire de l\'auvent','h'),eq("Coffret d'arrêt d'urgence",'h')]})]});
+OBJS.gaz.push(['carrousel',"Carrousel d'emplissage"],['bascule',"Bascule d'emplissage"],['convoyeur','Convoyeur à chaîne'],['palbout','Palettes de bouteilles'],['cigare','Réservoir cylindrique (cigare)'],['camiongpl','Camion-citerne GPL'],['pompegpl','Pompe de GPL'],['distgpl','Distributeur de GPL'],['regard','Regard']);
+OBJS.liquide.push(['volucompteur','Distributeur de carburant'],['camion','Camion-citerne'],['events','Évents de cuves'],['regard','Regard'],['nappe','Nappe au sol']);
+/* Champs propres à ces installations */
+function formSite(b,s,l){ const K=ZR_DE[l?.mod]||(ZREG[s.zreg]?[s.zreg]:[]); let h='';
+  if(s.type==='gaz'&&RHO_L[s.prod]&&(estSite(l)||s.liq)) h+=chk(b+'.liq','Le gaz fuit à l\'état liquide');
+  if(PAS_NB[s.obj]&&estSite(l)) h+=num(b+'.nb',{cigare:'Réservoirs identiques',regard:'Regards identiques',bascule:'Bascules identiques'}[s.obj]||'Distributeurs identiques');
+  if(!K.length) return h; const R=ZREG[s.zreg];
+  h+=sel(b+'.zreg','Étendue des zones',[['','Calculée par l\'application'],...[...new Set([...K,...(R?[s.zreg]:[])])].filter(k=>k.startsWith('st_')?(['st_gpl','st_gre'].includes(k)===(s.type==='gaz')):s.type==='gaz').map(k=>[k,ZREG[k].t])],'big');
+  if(s.zreg==='ma_empl'&&s.obj==='carrousel') h+=num(b+'.nt',"Postes d'emplissage");
+  if(s.zreg==='ma_res'||s.zreg==='ma_soup') h+=num(b+'.cap','Capacité du réservoir (m³)');
+  if(R?.ma&&!['ma_pomp','ma_res'].includes(s.zreg)) h+=num(b+'.dep','Capacité totale du dépôt (m³)');
+  if(s.zreg==='st_dist'||s.zreg==='st_ven') h+=chk(b+'.recup',s.zreg==='st_dist'?'Récupération des vapeurs au pistolet':'Récupération des vapeurs au dépotage');
+  return h; }
+Object.assign(AIDE,{
+  'src.liq':{e:"À cocher si la fuite est avant la détente : bouteille retournée, flexible de remplissage, pompe, bas du réservoir. Un même trou laisse alors passer beaucoup plus de gaz.",n:"NF EN IEC 60079-10-1, annexe B, débit d'une fuite de liquide. Tout le liquide est compté comme vaporisé."},
+  'src.zreg':{e:"Choisir la règle qui correspond à l'équipement. Pour un centre emplisseur, le règlement marocain fixe les distances. L'application garde la plus grande entre la règle et le calcul.",n:(l,s)=>{ const R=ZREG[s?.zreg]; return R?refZ(R,s)+'.':'Aucune règle choisie : la distance est une estimation, à confirmer sur la figure D.1 de la NF EN IEC 60079-10-1.'; }},
+  'src.nt':{e:'Nombre de têtes sur le carrousel. Il fixe son diamètre, donc la surface de la zone.',o:'Compter les têtes, ou plaque du carrousel.',c:()=>V_([12,'12 postes'],[18,'18 postes'],[24,'24 postes'],[36,'36 postes']),x:'Donnée de votre carrousel, sans valeur normative.'},
+  'src.cap':{e:"Volume d'un seul réservoir, le plus grand.",o:'Plaque du réservoir (contenance en litres ou en m³).',n:'Règlement marocain, article 17 : les distances augmentent à partir de 200 m³ par réservoir.',c:()=>V_([20,'20 m³'],[50,'50 m³'],[100,'100 m³'],[150,'150 m³'],[200,'200 m³, distances augmentées'])},
+  'src.dep':{e:'Volume de tous les réservoirs du site ensemble.',o:"Autorisation d'exploitation, ou somme des plaques.",n:'Règlement marocain, article 17 : au-dessus de 70 m³, la zone 2 va jusqu\'à 15 m. Champ vide : 15 m, par prudence.',c:()=>V_([50,'50 m³'],[70,'70 m³, limite du règlement'],[200,'200 m³'],[500,'500 m³'],[1000,'1 000 m³'])},
+  'src.nb':{e:"Nombre d'appareils identiques. Ils sont dessinés côte à côte, chacun avec sa zone.",o:'Compter sur place, ou plan du site.',c:()=>V_(1,2,3,4,5,6),x:1},
+  'src.recup':{e:"À cocher si les vapeurs sont aspirées et renvoyées vers la cuve ou le camion. Sinon elles sortent à l'air, et la zone est plus grande.",o:'Pistolet à soufflet ou à double conduit, second flexible au dépotage. Demander au pétrolier.'}});
+{ const N={gplh:["Hall d'emplissage GPL",'Hall de production bouteilles',"Atelier d'emplissage 12 kg et 3 kg"],gpls:['Stockage GPL en cigares','Poste de déchargement GPL','Pomperie GPL'],stat:['Station-service','Piste de distribution','Aire de dépotage']}, n0=AIDE.nom.c; AIDE.nom.c=l=>N[l?.mod]?T_(...N[l.mod]):n0(l);
+  const P={c3h8:V_([7.5,'7,5 bar, propane à 20 °C'],[12.7,'12,7 bar, propane à 40 °C'],[16,'16 bar, refoulement de pompe']),c4h10:V_([1.1,'1,1 bar, butane à 20 °C'],[2.8,'2,8 bar, butane à 40 °C'],[10,'10 bar, refoulement de pompe'])}, p0=AIDE['src.pr'].c; AIDE['src.pr'].c=(l,s)=>(estSite(l)&&P[s?.prod])||p0(l,s);
+  AIDE.ext.n=l=>l?.mod==='gplh'?"Règlement marocain, article 14 : l'emplissage n'est admis que dans un local ouvert, avec des parois pleines sur 60 % du pourtour au plus. Laisser coché pour un hall ouvert.":null; }
+/* Textes et distances, page Références */
+const refSites=()=>`<h2>Centres emplisseurs de gaz et stations-service</h2><p>Centre emplisseur : ${esc(REF_MA)}. Station-service : aucun texte marocain fixant les zones n'a été trouvé, les étendues viennent des règles citées et sont à faire valider.</p>${T(['Équipement','Zones','Source'],Object.entries(ZREG).map(([k,R])=>{ const s={zreg:k,cap:100,dep:200}, f=L=>L.map(z=>`zone ${z.z} : ${z.d?nf(z.d,2)+' m':'intérieur'}${z.h&&z.z&&!['ma_res'].includes(k)?`, ${nf(z.h,1)} m au-dessus`:z.hs?`, sur ${nf(z.hs,2)} m de haut`:''}`).join(' ; '); return [esc(R.t),f(R.f(s))+(['ma_res','ma_soup'].includes(k)?`. Réservoir de 200 m³ et plus : ${f(R.f({...s,cap:300}))}`:''),esc(refZ(R,s))]; }))}<p class="hint">Le règlement marocain a été lu sur la copie numérisée du ministère, dont le début seulement (jusqu'à l'article 79). Contrôler les distances sur le Bulletin officiel n° 4201 du 5 mai 1993. Dans ce règlement, la zone 2 demande le même matériel que la zone 1 (article 48).</p>`;
+
 /* Produit d'une source : recherche dans la base, valeurs préremplies et modifiables. Les valeurs changées sont gardées dans s.p */
 const CH_P={gaz:['lie','lse','tai','grp','cl','dens','mie'],liquide:['lie','lse','fp','tai','grp','cl','dens','mie'],poussiere:['cme','nuage','couche','grp','emi']};
 const CH_C={gaz:['M','g'],liquide:['M','pv'],poussiere:[]};
@@ -1179,6 +1334,7 @@ function formSource(b,s,i){
     h+=formProduit(b,s)+sel(b+'.deg','Quand le produit se dégage-t-il ?',[['c','En permanence (continu)'],['p','En marche normale (primaire)'],['s','En cas de défaut (secondaire)']]);
     if(s.type==='liquide') h+=num(b+'.vol','Volume exposé à l\'air (L)')+num(b+'.ret','Surface libre maximale (m²)')+num(b+'.Tl','Température du produit (°C)','vide = celle du local')+chk(b+'.ferme',"Récipients ou cuve : zone 0 à l'intérieur")+chk(b+'.brouillard','Pulvérisation, brouillard ou chauffage du liquide');
     else h+=num(b+'.pr','Pression (bar relatifs)')+sel(b+'.S','Orifice de fuite (mm²)',[[0.025,'0,025, joint neuf ou spiralé'],[0.1,'0,1, petit raccord en bon état'],[0.25,'0,25, bride ou vanne courante'],[1,'1, petit raccord arraché'],[2.5,'2,5, joint usé ou vanne fuyarde'],[5,'5, compresseur, valeur prudente']]);
+    h+=formSite(b,s,l);
   }
   h+=`</div><details><summary>Relevé sur place : procédé, machine, habitudes</summary><div class="g">${FICHE[s.type].map(([k,t])=>txt(`${b}.fi.${k}`,t,'big')).join('')}</div></details>`;
   h+=`<details${s.ouvert?' open':''}><summary>Position et réglages avancés</summary><div class="g">`+sel(b+'.obj','Dessin dans la vue 3D',[['','Automatique'],...OBJS[s.type]],'big')+(s.type==='liquide'?num(b+'.uev',"Air sur la nappe (m/s)"):'');
@@ -1223,7 +1379,8 @@ function dessin(l,rs,vue,W,pr){
   <text x="${X0}" y="18" font-size="14" font-weight="600" fill="${ink}">${vue==='c'?'Coupe':'Plan'}</text><rect x="${X0}" y="${Y0}" width="${w}" height="${h}" fill="${bg}"/><g clip-path="url(#${id}c)">`;
   const formes=[], lab=[];
   rs.forEach((o,i)=>positions(l,l.src[i]).forEach(([xm,ym],pi)=>{ const q=l.src[i], x=px(xm), y=vue==='c'?py(+q.z||0):py(ym);
-    o.zones.forEach(z=>{ if(z.d===0) return; if(z.d==null) formes.push({z:z.z,t:1,r:9999,o:`<rect x="${X0}" y="${Y0}" width="${w}" height="${h}" fill="url(#${pat(z.z)})"/>`});
+    o.zones.forEach(z=>{ if(z.d===0) return; if(z.d!=null&&(z.ray||z.seg||hautZ(z,0)!=null)){ const r=(z.d+(z.ray||0))*k, g=(z.seg||0)*k, top=vue==='c'?Math.max(Y0,py(hautZ(z,+q.z||0)??(+q.z||0)+z.d)):0, d=vue==='c'?`M${x-r-g} ${Y0+h}V${top}H${x+r+g}V${Y0+h}Z`:`M${x-g} ${y-r}H${x+g}A${r} ${r} 0 0 1 ${x+g} ${y+r}H${x-g}A${r} ${r} 0 0 1 ${x-g} ${y-r}Z`; formes.push({z:z.z,r:r+g,o:`<path d="${d}" fill="${bg}"/><path d="${d}" fill="url(#${pat(z.z)})" stroke="${col(z.z)}" stroke-width="1.6"/>`}); if(!pi) lab.push([x,Math.max(Y0+15,vue==='c'?top+16:r<46?y-r-6:y-r+16),z.z,r]); }
+      else if(z.d==null) formes.push({z:z.z,t:1,r:9999,o:`<rect x="${X0}" y="${Y0}" width="${w}" height="${h}" fill="url(#${pat(z.z)})"/>`});
       else { const r=z.d*k; let o2=`M${x-r} ${y}A${r} ${r} 0 0 1 ${x+r} ${y}`; o2+=(vue==='c'&&o.lourd)?`L${x+r} ${Y0+h}L${x-r} ${Y0+h}Z`:`A${r} ${r} 0 0 1 ${x-r} ${y}Z`; formes.push({z:z.z,r,o:`<path d="${o2}" fill="${bg}"/><path d="${o2}" fill="url(#${pat(z.z)})" stroke="${col(z.z)}" stroke-width="1.6"/>`}); if(!pi) lab.push([x,Math.max(Y0+15,r<46?y-r-6:y-r+16),z.z,r]); } }); }));
   formes.sort((a,b)=>b.r-a.r).forEach(f=>s+=f.o); s+='</g>';
   l.src.forEach((q,i)=>positions(l,q).forEach(([xm,ym])=>{ const x=px(xm), y=vue==='c'?py(+q.z||0):py(ym), o=rs[i];
@@ -1449,9 +1606,11 @@ function mesures(l,rs){ const m=[], gaz=rs.filter(o=>o.fam==='gaz'), bat=l.src.s
   if(gaz.some(o=>o.lourd&&o.zones.length)) m.push("Extraction et détection en partie basse. Obturer ou protéger caniveaux, regards et points bas voisins.");
   if(l.src.some(s=>s.type==='liquide')) m.push("Récipients fermés, rétention adaptée et compatible, mise à la terre et liaison équipotentielle pendant les transvasements.","Séparer les produits incompatibles (acides, bases, comburants, inflammables) selon les FDS.");
   if(l.src.some(s=>s.type==='gaz')) m.push("Contrôle d'étanchéité périodique des raccords, vanne de coupure manuelle à l'extérieur, électrovanne asservie à la détection.");
+  m.push(...mesuresSite(l));
   if(pou) m.push("Nettoyage régulier par aspiration adaptée, sans soufflette. Épaisseur des dépôts tenue sous 5 mm.","Mise à la terre des équipements conducteurs, surveillance des paliers et des bourrages.");
   if(zon) m.push("Panneau triangulaire « EX » aux accès des zones.","Permis de feu pour tout travail par point chaud ; plan de prévention avec les entreprises extérieures.","Entrées de câble certifiées pour le mode de protection, bouchons sur les entrées libres, PE raccordé aux deux extrémités, liaison équipotentielle des masses.","Coupure d'urgence hors zone, vérification initiale puis périodique selon NF EN 60079-17.","Zonage, matériel et mesures reportés dans le document relatif à la protection contre les explosions (DRPCE), personnel formé.");
   return m; }
+const dzv=(x,y)=>{ const t=x.d&&hautZ(x,+y||0); return t?nf(t)+' (du sol)':dz(x); };
 const dz=x=>x.d==null?'local':x.d===0?'int.':nf(x.d);
 const releves=q=>{ const v=FTY[typeQ(q)][1].filter(k=>String(q.s?.[k]??'').trim()).map(k=>{ const d=SITE[k], x=q.s[k]; return `${d[0]} : ${Array.isArray(d[1])?(d[1].find(z=>z[0]===x)||[])[1]:x+(d[1]?' '+d[1]:'')}`; }); return v.length?['Relevé sur place : '+v.join(' ; ')+'.']:[]; };
 function rapport(){ const e=E_(), B=[{logo:1}]; const h=(n,t)=>B.push({h:n,t}), p=t=>B.push({p:t}), tb=(head,rows)=>B.push({head,rows});
@@ -1462,7 +1621,7 @@ function rapport(){ const e=E_(), B=[{logo:1}]; const h=(n,t)=>B.push({h:n,t}), 
   e.locaux.forEach((l,li)=>{ const rs=calc(l); h(2,l.nom); p(`${l.ext?'Emplacement extérieur':'Local'} de ${nf(+l.L)} × ${nf(+l.l)} × ${nf(+l.h)} m, température maximale ${nf(+l.T)} °C. `+(l.ext?`Ventilation naturelle, vent ${nf(+l.v.u)} m/s.`:`Ventilation ${l.v.type==='a'?'artificielle':'naturelle'}, ${nf(debitAir(l.v),0)} m³/h, soit ${nf(debitAir(l.v)/volume(l),1)} renouvellements par heure.`)+` Disponibilité ${DISPO[l.v.dispo].toLowerCase()}, facteur de mélange f = ${l.v.f}.`);
     { const M=listeMachines(l).map(([k,n])=>MACHS[k][0]+(n>1?` (${n})`:'')); if(l.mqa) M.push(l.mqa); if(M.length) p('Machines et équipements présents : '+M.join(', ')+'.'); }
     const D=decision(l,rs); B.push({p:'Ce local doit-il être ATEX ? '+D.t+'.',gras:1}); if(D.r.length) B.push({ul:D.r}); B.push({img3:li}); B.push({img:li});
-    tb(['N°','Source','Degré','Taux (kg/s)','Qc (m³/s)','Produit','°C','État','Ventilation','Dilution','Disponibilité','Zone','Vert. (m)','Hori. (m)'],rs.flatMap((o,i)=>{ const q=l.src[i], z=o.zones.length?o.zones:[{z:null}]; return z.map((x,j)=>j?['','','','','','','','','','','',`${x.z}`,dz(x),dz(x)]:[String(i+1),q.nom,DEG[o.deg||q.deg]||'',o.fam==='pou'?'-':sci(o.W??o.bat?.W),o.x?sci(o.x.Qc):'-',o.nomProd,nf(+l.T),{gaz:'Gaz',batterie:'Gaz',liquide:'Liquide',poussiere:'Solide'}[q.type],l.ext||l.v.type==='n'?'Naturelle':'Artificielle',DIL[o.dilu]||'-',DISPO[l.v.dispo],x.z==null?'Non dang.':String(x.z),x.z==null?'-':dz(x),x.z==null?'-':dz(x)]); }));
+    tb(['N°','Source','Degré','Taux (kg/s)','Qc (m³/s)','Produit','°C','État','Ventilation','Dilution','Disponibilité','Zone','Vert. (m)','Hori. (m)'],rs.flatMap((o,i)=>{ const q=l.src[i], z=o.zones.length?o.zones:[{z:null}]; return z.map((x,j)=>j?['','','','','','','','','','','',`${x.z}`,dzv(x,q.z),dz(x)]:[String(i+1),q.nom,DEG[o.deg||q.deg]||'',o.fam==='pou'?'-':sci(o.W??o.bat?.W),o.x?sci(o.x.Qc):'-',o.nomProd,nf(+l.T),{gaz:'Gaz',batterie:'Gaz',liquide:'Liquide',poussiere:'Solide'}[q.type],l.ext||l.v.type==='n'?'Naturelle':'Artificielle',DIL[o.dilu]||'-',DISPO[l.v.dispo],x.z==null?'Non dang.':String(x.z),x.z==null?'-':dzv(x,q.z),x.z==null?'-':dz(x)]); }));
     rs.forEach((o,i)=>{ h(3,`Source ${i+1}, ${l.src[i].nom} : ${o.texte}`); tb(['Étape','Règle','Résultat'],o.etapes); produitRapport(l.src[i],tb,p); const fi=FICHE[l.src[i].type].filter(([k])=>l.src[i].fi?.[k]); if(fi.length) tb(['Relevé sur place','Information'],fi.map(([k,t])=>[t,l.src[i].fi[k]])); o.alertes.forEach(a=>p('Attention : '+a)); if(o.hors) p(o.hors); });
     for(const z of emplacements(rs)){ const g=guide(z,rs,l); if(g.length){ h(3,'Choix du matériel, '+(z==='h'?'hors zone':'zone '+z)); tb(['Matériel','ATEX','Antidéflagrant','Marquage ou type','À retenir'],g); } }
     if(l.eq.length&&l.mat!=='pr'){ h(3,'Contrôle du matériel existant'); p(bilan(l,rs)+'.'); tb(['Appareil','Emplacement','Marquage minimal exigé','Plaque relevée','Câble et entrée','Terre extérieure','Avis'],l.eq.map(q=>{ const A=avis(l,rs,q); return [q.nom+(q.ref?` (${q.ref})`:''),(ZO.find(z=>z[0]===q.zone)||[])[1]||'',A.e?A.e.marq:'Matériel standard',q.ill?'absente ou illisible':q.pl?q.pl+(q.alu?' (non vérifié)':''):(q.zone==='h'?'-':'à relever'),q.cab||'-',q.zone==='h'||typeQ(q)==='pe'?'-':(MT.find(x=>x[0]===(q.mt||''))||[])[1],A.t]; }));
@@ -1514,6 +1673,7 @@ function vueRef(){ const f=(d,a,b)=>esc(texteZone(zoneGaz(d,a,b))); return `<div
   <h2>Zone, catégorie et niveau de protection</h2>${T(['Zone','Présence','Catégorie admise','EPL'],[['0 / 20','permanente ou fréquente','1','Ga / Da'],['1 / 21','occasionnelle en marche normale','1 ou 2','Gb / Db'],['2 / 22','rare et courte','1, 2 ou 3','Gc / Dc']])}
   <h2>Classes de température</h2>${T(['Classe','Surface max','TAI du produit'],TCL.map(([c,t])=>[c,t+' °C','&gt; '+t+' °C']))}
   ${vueBase()}
+  ${refSites()}
   <h2>Poussières</h2><p>Surface ≤ 2/3 de la température d'inflammation du nuage, et ≤ température de la couche de 5 mm − 75 °C.</p>${T(['Groupe','Définition','Exemples'],[['IIIA','particules combustibles de plus de 500 µm','fibres, peluches'],['IIIB','poussière non conductrice, plus de 10³ Ω·m','farine, sucre'],['IIIC','poussière conductrice, 10³ Ω·m au plus','aluminium, magnésium']])}
   <h2>Textes utilisés</h2>${T(['Texte','Usage','Édition'],[['NF EN IEC 60079-10-1','zonage gaz','IEC 2020'],['NF EN 60079-10-2','zonage poussières','2015, révisée par IEC 60079-10-2:2026'],['NF EN 60079-14','choix et installation','EN IEC 2024 ; l\'édition 2014 est retirée au plus tard le 4 octobre 2027'],['NF EN 60079-17','inspection, entretien','IEC 2023'],['NF EN IEC 62485-2','batteries stationnaires','2018'],['NF EN 62485-3','batteries de traction','2014'],['INRS ED 6120','charge des batteries au plomb : zonage, chargeurs, éclairage','avril 2018, France'],['NF EN IEC 60079-0','marquage, borne de terre extérieure','IEC 2026'],['Code du travail R4227-42 à R4227-54','évaluation, zones, signalisation, DRPCE','France'],['Arrêté du 8 juillet 2003','formation, autorisation de travail, vérification avant mise en service','France'],['Arrêté du 4 novembre 1993 ; NF EN ISO 7010','signalisation, dessin des panneaux','France'],['NF EN 1127-1 ; guide INRS-Ineris Omega 36','sources d\'inflammation, méthode','guide d\'octobre 2025'],['Arrêté du 29 mai 2000','ateliers de charge, rubrique ICPE 2925','France'],['Directives 2014/34/UE et 1999/92/CE','matériel ; protection des travailleurs','Union européenne']])}
   <h2>Le local de charge doit-il être ATEX ?</h2>${T(['Situation','Réponse','Texte'],[['Charge avec dégagement d\'hydrogène, sans mesures en place','Oui, zone 1 dans tout le local','INRS ED 6120, § 4.1'],['Débit d\'air au moins égal à 4 fois le débit minimal (débit réel) et charge asservie','Zone 1 de 0,5 m autour de la batterie, 1 m en charge rapide ; reste hors zone','INRS ED 6120, § 4.4'],['Hydrogène maintenu sous 4 % par la ventilation','Local considéré comme sûr vis-à-vis de l\'explosion','NF EN 62485-3, § 6.2.1'],['Dépassement de 1 % d\'hydrogène, ou arrêt de l\'extraction sans détecteur','Arrêt automatique de la charge et alarme','Arrêté du 29 mai 2000, § 4.9'],['Matériel dans les zones à risque','Réduit au nécessaire et adapté à la zone','Arrêté du 29 mai 2000, § 4.4'],['Lithium-ion','Pas de zone hydrogène en marche normale ; incendie à traiter à part','hors ED 6120, notice du fabricant']])}
